@@ -1,0 +1,14 @@
+{
+  "name": "gold-bot-simulator",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Simulador de estratégias para XAU/USD com dados reais. Somente simulação: nenhuma ordem real é enviada.",
+  "workspaces": ["engine", "worker", "web"],
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "typecheck": "npm run typecheck -w engine && npm run typecheck -w worker && npm run typecheck -w web",
+    "test": "npm test -w engine && npm test -w worker",
+    "build": "npm run build -w web && npm run build:check -w worker",
+    "build:check": "npm run build:check -w worker"
+  }
+}

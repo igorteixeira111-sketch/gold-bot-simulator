@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #060b1c;
+  --color-navy: #0a1330;
+  --color-panel: #0e1a3d;
+  --color-edge: #1d2d5e;
+  --color-gold: #d4af37;
+  --color-gold-soft: #f0d77a;
+  --color-up: #22c55e;
+  --color-down: #ef4444;
+  --color-muted: #8b9bc7;
+}
+html, body, #root { min-height: 100%; }
+body { background: radial-gradient(1200px 600px at 80% -10%, #12255a55, transparent), var(--color-ink); color: #f4f6ff; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.num { font-variant-numeric: tabular-nums; }
+select, input, textarea { background: var(--color-navy); border: 1px solid var(--color-edge); border-radius: .5rem; padding: .4rem .6rem; color: #fff; }
+button { cursor: pointer; }

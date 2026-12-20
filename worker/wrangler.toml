@@ -1,0 +1,29 @@
+name = "gold-bot-simulator"
+main = "src/index.ts"
+compatibility_date = "2025-06-01"
+
+# Um único gatilho (o plano gratuito permite 5). A cada 2 minutos; o código decide se consulta a fonte
+# (janela de pregão + orçamento de créditos) e avança backtests pendentes.
+[triggers]
+crons = ["*/2 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gold-bot"
+# Preencha com o ID criado em: Cloudflare > Storage & Databases > D1 (ou `wrangler d1 create gold-bot`).
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[vars]
+ALLOWED_ORIGINS = "https://SEU-USUARIO.github.io"
+SOURCE_ID = "twelvedata"
+SYMBOL = "XAU/USD"
+# Limites do plano gratuito do provedor (Twelve Data Basic: 800 créditos/dia). Deixe margem.
+DAILY_CREDIT_BUDGET = "700"
+MAX_LATENCY_SEC = "240"
+MAX_CANDLES_PER_CYCLE = "120"
+BACKTEST_CHUNK = "500"
+
+# Secrets (NUNCA no repositório): defina com `wrangler secret put <NOME>` ou no painel da Cloudflare.
+#   TWELVE_DATA_API_KEY  chave da fonte de dados
+#   SETUP_TOKEN          token de uso único para criar o primeiro administrador

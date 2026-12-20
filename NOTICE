@@ -1,0 +1,10 @@
+Gold Bot Simulator
+
+Este projeto usa TradingView Lightweight Charts™ (https://www.tradingview.com/), licenciado sob Apache License 2.0.
+Copyright (c) TradingView, Inc. A licença exige a atribuição abaixo, mantida no rodapé do painel e no próprio gráfico:
+
+  "TradingView Lightweight Charts™ — https://www.tradingview.com/"
+
+Não remova a marca/atribuição do gráfico nem este aviso. Texto da licença: https://www.apache.org/licenses/LICENSE-2.0
+Demais dependências (React, Vite, Tailwind CSS, Wrangler, Vitest, TypeScript) são de código aberto (MIT/Apache-2.0).
+Dados de mercado: Twelve Data (https://twelvedata.com) — o plano gratuito é para uso NÃO comercial; respeite os termos do fornecedor.

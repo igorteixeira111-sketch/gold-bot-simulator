@@ -1,0 +1,27 @@
+name: ai-analysis
+# Analista de IA (GitHub Models). Só ANALISA e envia ao app; não opera. Operação é 100% virtual.
+on:
+  schedule:
+    - cron: '*/15 7-21 * * 1-5'   # a cada ~15 min, dias úteis (UTC); o GitHub pode atrasar execuções
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  models: read
+concurrency:
+  group: ai-analysis
+  cancel-in-progress: false
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Analisar candles com IA
+        env:
+          API_URL: ${{ vars.API_URL }}
+          ANALYST_TOKEN: ${{ secrets.ANALYST_TOKEN }}
+          AI_MODEL: ${{ vars.AI_MODEL }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ai-analyze.mjs
