@@ -35,3 +35,8 @@ Leia isto antes de interpretar qualquer número do painel.
 - Limites gratuitos do GitHub Models e atrasos do Actions reduzem a cadência.
 - Calendário de notícias é manual; não há consenso/“surpresa” nem pesos autoajustáveis ainda.
 - Os filtros v2 são hipóteses a validar fora da amostra, não resultados.
+
+## Notícias e IA (v3)
+- Calendário: BLS e Fed apenas; não inclui consenso nem valor divulgado. Eventos fora das regras não são importados.
+- A IA das notícias usa um modelo pequeno do Workers AI e não tem acesso ao número divulgado. Nenhuma evidência de lucro: avalie só pelos resultados ao vivo contra as duas regras mecânicas.
+- Nada disso foi testado contra o Cloudflare Workers AI nem contra o BLS reais no ambiente de desenvolvimento.

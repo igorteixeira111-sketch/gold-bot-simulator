@@ -35,3 +35,21 @@ Só **forward** (análises gravadas ao vivo comparadas com os candles seguintes)
 - GitHub Models gratuito tem limite de requisições (valores podem mudar; o script apenas pula o ciclo ao receber 429).
 - Agendamentos do Actions podem atrasar; análises têm validade de 30 min e a IA fica sem efeito se ficarem velhas.
 - O modelo pode errar; por isso começa em shadow.
+
+## Notícias automáticas e IA que decide na notícia (v3)
+
+**Tudo virtual. O app nunca envia ordens a corretoras.**
+
+### Calendário automático
+- `scripts/sync-calendar.mjs` lê o arquivo oficial do BLS (`bls.ics`: Employment Situation/NFP, CPI, PPI, ECI, JOLTS), converte o horário do leste dos EUA para UTC e soma as datas do FOMC de `scripts/fomc-dates.json` (calendário do Fed; revise quando o Fed atualizar).
+- O workflow `sync-calendar.yml` roda toda segunda e manualmente. Usa a variável `API_URL` e o secret `ANALYST_TOKEN` (o token do analista só pode enviar análises e o calendário).
+- Não há consenso/valor divulgado (dados pagos). Por isso o app não calcula "surpresa".
+- Os testes usam ICS sintético, sem dados reais. O download real do BLS não foi testado no ambiente de desenvolvimento.
+
+### Livro de notícias da IA
+- Após um evento de peso ≥ 0,5, o Worker mede a reação dos 5 primeiros minutos e chama o **Cloudflare Workers AI** (binding `[ai]` no `wrangler.toml`) para decidir `long`, `short` ou `none`, com confiança mínima de 0,6.
+- A operação virtual entra no candle seguinte, com stop pela volatilidade normal, alvo 1,5R, saída por tempo em 60 min e custos estimados. Resultados em R.
+- O livro é separado da estratégia principal e comparado com duas regras mecânicas: seguir e contrariar a reação inicial.
+- Sem candles completos, a decisão fica `sem_dados`. Nada é inventado.
+- Limites: cota gratuita de ~15–25 chamadas/dia; poucos eventos por mês, então a amostra demora; a primeira reação costuma se reverter; o desempenho de LLM não pode ser validado no passado (vazamento de informação), só ao vivo.
+- Modo padrão `paper`. Pode ser desligado em Configurações. A migração `0004_news_book.sql` roda no deploy.

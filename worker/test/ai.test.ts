@@ -83,7 +83,8 @@ describe('API de IA e notícias', () => {
     expect((await s.call('GET', '/api/admin/whoami', { token: an })).status).toBe(403);
     expect((await s.call('POST', '/api/admin/simulator/enable', { token: an })).status).toBe(403);
     expect((await s.call('POST', '/api/admin/ai/mode', { token: an, body: { mode: 'off' } })).status).toBe(403);
-    expect((await s.call('POST', '/api/admin/events', { token: an, body: { events: [] } })).status).toBe(403);
+    expect((await s.call('POST', '/api/admin/events', { token: an, body: { events: [{ type: 'CPI', title: 'CPI (TESTE)', ts_utc: NOW + 7200, tier: 'A' }] } })).status).toBe(201); // o analista também alimenta o calendário
+    expect((await s.call('POST', '/api/admin/versions', { token: an, body: { params: {} } })).status).toBe(403);
     // girar revoga o anterior
     const r2 = await s.call('POST', '/api/admin/ai/analyst-token', { token: tk });
     const an2 = ((await r2.json()) as { token: string }).token;

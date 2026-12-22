@@ -18,6 +18,17 @@ export interface CycleResult {
 
 const empty = (status: CycleResult['status'], reason: string): CycleResult => ({ status, reason, fetched: 0, newCandles: 0, processed: 0, mode: 'normal' });
 
+/**
+ * Cadência: a cada minuto entre 08:55 e 17:00 UTC (rompimento e entradas); a cada 2 min no resto da janela.
+ * Orçamento: ~485 + ~178 = ~663 créditos/dia (< 700 do orçamento e < 800 do plano gratuito).
+ */
+export function pollThisMinute(now: number): boolean {
+  if (!shouldPoll(now)) return false;
+  const m = minuteOfDay(now);
+  if (m >= 8 * 60 + 55 && m < 17 * 60) return true;
+  return m % 2 === 0;
+}
+
 /** Janela em que vale gastar créditos: seg–sex, 07:50–21:50 UTC (cobre faixa, entradas e encerramento 21:30). */
 export function shouldPoll(now: number): boolean {
   const wd = weekday(now);
@@ -206,6 +217,7 @@ export async function backfill(env: Env, provider: CandleProvider, fromSec: numb
   const runId = Number(run.meta.last_row_id);
   try {
     const fr = await provider.fetchM1({ symbol, startSec: fromSec, endSec: toSec });
+    if (fr.candles.length >= 5000) throw new ProviderError('unavailable', 'resposta no limite de 5000 candles: o início do intervalo pode ter sido cortado; use intervalos de até 3 dias');
     const closed = fr.candles.filter((c) => isClosed(c, now));
     const st = await storeCandles(db, symbol, sourceId, closed, now, runId);
     await db.prepare(`UPDATE scheduled_runs SET finished_at=?, status='ok', candles_fetched=?, candles_new=?, detail=? WHERE id=?`)

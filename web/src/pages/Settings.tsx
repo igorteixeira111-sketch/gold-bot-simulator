@@ -121,7 +121,7 @@ function Admin({ active, onChanged, onLogout }: { active: J; onChanged: () => vo
 
       <Card title="Dados históricos reais e backtest">
         <div className="space-y-3 text-sm">
-          <div className="flex flex-wrap items-center gap-2"><span className="w-28 text-muted">Backfill</span><input type="date" value={bf.from} onChange={(e) => setBf({ ...bf, from: e.target.value })} /><input type="date" value={bf.to} onChange={(e) => setBf({ ...bf, to: e.target.value })} /><Btn onClick={() => void run('Backfill', '/api/admin/backfill', bf)}>Buscar candles (até 5 dias)</Btn></div>
+          <div className="flex flex-wrap items-center gap-2"><span className="w-28 text-muted">Backfill</span><input type="date" value={bf.from} onChange={(e) => setBf({ ...bf, from: e.target.value })} /><input type="date" value={bf.to} onChange={(e) => setBf({ ...bf, to: e.target.value })} /><Btn onClick={() => void run('Backfill', '/api/admin/backfill', bf)}>Buscar candles (até 3 dias)</Btn></div>
           <div className="flex flex-wrap items-center gap-2"><span className="w-28 text-muted">Backtest</span><input type="date" value={bt.from} onChange={(e) => setBt({ ...bt, from: e.target.value })} /><input type="date" value={bt.to} onChange={(e) => setBt({ ...bt, to: e.target.value })} /><Btn onClick={() => void run('Criar backtest', '/api/admin/backtests', bt)}>Criar backtest</Btn></div>
           <p className="text-xs text-muted">O backtest usa somente candles reais já armazenados e avança a cada ciclo agendado (ou veja o resultado em Validação).</p>
         </div>

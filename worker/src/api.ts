@@ -8,6 +8,7 @@ import { authenticate, clientIp, newToken, publicRateLimit, safeEqual, sha256Hex
 import { advanceBacktest, createBacktest } from './backtest';
 import { toCsv, type CsvLocale } from './csv';
 import { cfgNum, type Env } from './env';
+import { NEWS_MODES, newsBookSummary } from './newsbook';
 import { AI_MODES, MIN_EVALUATED_FOR_ACTIVE, buildContext, eventStudy, evaluation, getAiMode, latestAnalysis, upsertEvents, validateAnalysis, validateEvents } from './ai';
 import { backfill, validateSource } from './ingest';
 import { logEvent } from './log';
@@ -414,6 +415,16 @@ async function adminRoutes(req: Request, env: Env, u: URL, deps: Deps, user: str
     return json({ token, note: 'Guarde agora (aparece uma vez) como secret ANALYST_TOKEN no GitHub. Este token só consegue enviar análises.' }, 201);
   }
 
+  if (path === '/api/admin/news-ai/mode' && method === 'POST') {
+    const body = await readJson(req);
+    const mode = body?.mode;
+    if (typeof mode !== 'string' || !(NEWS_MODES as readonly string[]).includes(mode)) return err(400, 'mode deve ser off ou paper');
+    await ensureInit(db, now);
+    await db.prepare(`UPDATE simulator_state SET news_ai_mode = ? WHERE id = 'live'`).bind(mode).run();
+    await logEvent(env, 'info', 'admin_action', `${user}: livro de notícias = ${mode}`, undefined, now);
+    return json({ mode });
+  }
+
   if (path === '/api/admin/ai/mode' && method === 'POST') {
     const body = await readJson(req);
     const mode = body?.mode;
@@ -458,7 +469,7 @@ async function adminRoutes(req: Request, env: Env, u: URL, deps: Deps, user: str
     const from = parseTime(typeof body?.from === 'string' ? body.from : null);
     const to = parseTime(typeof body?.to === 'string' ? body.to : null);
     if (from === null || to === null || to <= from) return err(400, 'Informe from e to (ISO ou epoch), com to > from');
-    if (to - from > 5 * 86400) return err(400, 'Intervalo máximo por chamada: 5 dias (até 5000 candles = 1 crédito)');
+    if (to - from > 3 * 86400) return err(400, 'Intervalo máximo por chamada: 3 dias (a fonte devolve no máximo 5000 candles; 3 dias úteis ≈ 4100 candles)');
     try {
       return json(await backfill(env, deps.provider(), from, to, now));
     } catch (e) {
@@ -527,7 +538,7 @@ export async function handleRequest(req: Request, env: Env, deps: Deps): Promise
     } else if (u.pathname.startsWith('/api/admin/')) {
       const a = await authenticate(req, env, now);
       if (!a.ok) res = err(a.status, a.status === 429 ? 'muitas tentativas inválidas; aguarde' : 'não autorizado');
-      else if (a.role === 'analyst' && !(u.pathname === '/api/admin/ai/analyses' && req.method === 'POST')) res = err(403, 'token de analista só pode enviar análises');
+      else if (a.role === 'analyst' && !(req.method === 'POST' && (u.pathname === '/api/admin/ai/analyses' || u.pathname === '/api/admin/events'))) res = err(403, 'token de analista só pode enviar análises e o calendário');
       else res = await adminRoutes(req, env, u, deps, a.username);
     } else if (req.method !== 'GET') {
       res = err(405, 'método não permitido');
@@ -543,6 +554,7 @@ export async function handleRequest(req: Request, env: Env, deps: Deps): Promise
         case '/api/ai/context': res = json(await buildContext(env, now)); break;
         case '/api/ai/latest': res = await aiLatest(env); break;
         case '/api/ai/evaluation': res = json(await evaluation(env.DB, env.SYMBOL ?? 'XAU/USD')); break;
+        case '/api/news-ai': res = json(await newsBookSummary(env.DB)); break;
         case '/api/events': res = await eventsList(env, now); break;
         case '/api/events/study': res = json(await eventStudy(env.DB, env.SYMBOL ?? 'XAU/USD')); break;
         default: res = err(404, 'rota inexistente');

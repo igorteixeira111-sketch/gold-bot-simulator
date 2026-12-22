@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { J } from '../api';
-import { AiValidation } from '../components/ai';
+import { AiValidation, NewsAiCard } from '../components/ai';
 import { Async, Card, Notice, Table, useApi } from '../components/ui';
 import { dt, num, pct, tone, usd } from '../fmt';
 
@@ -39,6 +39,7 @@ export default function Validation() {
             </Card>
             {st.data.backtest ? <Block title={`Backtest #${st.data.backtest.run}`} s={st.data.backtest} /> : null}
             <Block title="Simulação contínua (ao vivo, época atual)" s={st.data.live} />
+            <NewsAiCard />
             <AiValidation />
             <Notice kind="info">Compare as duas janelas apenas se os períodos não se sobrepõem e se os parâmetros não foram ajustados olhando para a mesma janela. Amostras pequenas (poucas dezenas de operações) não são evidência estatística.</Notice>
           </>

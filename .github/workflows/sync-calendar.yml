@@ -1,0 +1,20 @@
+name: Sincronizar calendário de notícias
+on:
+  schedule:
+    - cron: '30 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Importar BLS + FOMC
+        env:
+          API_URL: ${{ vars.API_URL }}
+          ANALYST_TOKEN: ${{ secrets.ANALYST_TOKEN }}
+        run: node scripts/sync-calendar.mjs

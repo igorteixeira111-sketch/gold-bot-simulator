@@ -9,6 +9,8 @@ export interface Env {
   MAX_LATENCY_SEC?: string;
   MAX_CANDLES_PER_CYCLE?: string;
   BACKTEST_CHUNK?: string;
+  NEWS_AI_MODEL?: string;
+  AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
 }
 
 export const cfgNum = (v: string | undefined, d: number): number => {

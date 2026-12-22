@@ -39,3 +39,8 @@ A resposta traz um `token`: **guarde-o agora** (não é mostrado de novo). Depoi
 2. Opcional: **Backfill** de alguns dias e **Backtest** para ver a mecânica com dados reais.
 3. Revise os parâmetros e custos estimados. Só então **Ligar simulação**.
 4. Acompanhe por ~24 h: Dashboard (preço/idade do dado), Logs e lacunas.
+
+## v3: notícias automáticas
+1. Faça push e rode "Publicar backend" (aplica a migração 0004). Confirme que o Workers AI está disponível na sua conta Cloudflare.
+2. Em Configurações, gere o token do analista. Salve-o como secret `ANALYST_TOKEN` e a URL do Worker como variável `API_URL` no GitHub.
+3. Rode o workflow "Sincronizar calendário de notícias" uma vez e confira a lista em /api/events.

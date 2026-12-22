@@ -203,3 +203,18 @@ describe('ciclo agendado (ingestão + simulação + persistência)', () => {
 });
 
 void (null as unknown as Candle);
+
+describe('cadência de consulta', () => {
+  it('1/min na janela de entradas, 2/min no resto, 0 fora do pregão; orçamento diário < 700', async () => {
+    const { pollThisMinute } = await import('../src/ingest');
+    const at = (h: number, m: number) => D0 + (h * 60 + m) * 60;
+    expect(pollThisMinute(at(10, 1))).toBe(true);
+    expect(pollThisMinute(at(10, 2))).toBe(true);
+    expect(pollThisMinute(at(18, 1))).toBe(false);
+    expect(pollThisMinute(at(18, 2))).toBe(true);
+    expect(pollThisMinute(at(23, 0))).toBe(false);
+    let n = 0;
+    for (let m = 0; m < 1440; m++) if (pollThisMinute(D0 + m * 60)) n++;
+    expect(n).toBeLessThan(700);
+  });
+});

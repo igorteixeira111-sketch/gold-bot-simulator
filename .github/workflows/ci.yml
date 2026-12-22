@@ -12,6 +12,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: node --test scripts/*.test.mjs
       - run: npm run build
         env:
           VITE_API_URL: https://example.invalid

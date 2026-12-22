@@ -50,3 +50,6 @@ Licenças e atribuições: [NOTICE](NOTICE).
 
 ## IA (v2)
 Veja `docs/IA.md`: análise de candles por IA via GitHub Actions + GitHub Models (modo observação por padrão), calendário de notícias e filtros. Operação 100% virtual.
+
+## v3: notícias automáticas e IA na notícia
+Calendário oficial (BLS + FOMC) importado por workflow semanal; após eventos fortes, uma IA decide compra/venda **apenas virtual**, medida em R contra duas regras mecânicas. Veja `docs/IA.md`.

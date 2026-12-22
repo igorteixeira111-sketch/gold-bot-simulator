@@ -2,10 +2,13 @@ name = "gold-bot-simulator"
 main = "src/index.ts"
 compatibility_date = "2025-06-01"
 
-# Um único gatilho (o plano gratuito permite 5). A cada 2 minutos; o código decide se consulta a fonte
+# Um único gatilho (o plano gratuito permite 5). A cada minuto; o código decide se consulta a fonte
 # (janela de pregão + orçamento de créditos) e avança backtests pendentes.
 [triggers]
-crons = ["*/2 * * * *"]
+crons = ["* * * * *"]
+
+[ai]
+binding = "AI"
 
 [[d1_databases]]
 binding = "DB"

@@ -67,6 +67,30 @@ export function AiValidation() {
   );
 }
 
+const NEWS_MODE: Record<string, string> = { off: 'desligado', paper: 'virtual (papel)' };
+
+/** Validação: livro virtual em que a IA decide logo após notícias fortes, comparado a duas regras mecânicas. */
+export function NewsAiCard() {
+  const st = useApi<J>('/api/news-ai', 120000);
+  const row = (name: string, r: J | undefined) => [name, r?.trades ?? 0, r?.winRate == null ? '—' : pct(r.winRate * 100, 0), r?.avgR == null ? '—' : num(r.avgR, 2), r?.totalR == null ? '—' : num(r.totalR, 2)];
+  return (
+    <Card title="IA decide na notícia (livro virtual, em R)">
+      <Async state={st}>
+        {st.data && (
+          <div className="space-y-3 text-sm">
+            <div>Modo: <Badge kind={st.data.mode === 'off' ? 'off' : 'ok'}>{NEWS_MODE[st.data.mode] ?? st.data.mode}</Badge> · decisões registradas: <b>{st.data.decisions}</b> · sem operar: <b>{st.data.settledWithoutTrade}</b></div>
+            <Table head={['Regra', 'Operações', 'Acerto', 'R médio', 'R total']} empty="Sem resultados ainda."
+              rows={[row('IA', st.data.results?.ia), row('Seguir a reação (mecânica)', st.data.results?.seguirReacao), row('Contrariar a reação (mecânica)', st.data.results?.contrariarReacao)]} />
+            <Table head={['Evento', 'Decisão', 'Conf.', 'Reação', 'Status', 'R da IA']} empty="Nenhuma notícia forte ocorreu desde a ativação."
+              rows={(st.data.recent ?? []).map((d: J) => [`${dt(d.event_ts)} ${d.event_type}`, d.action === 'long' ? 'compra' : d.action === 'short' ? 'venda' : 'nada', d.confidence == null ? '—' : pct(d.confidence * 100, 0), d.reaction_dir ?? '—', d.status, d.ai_r == null ? '—' : num(d.ai_r, 2)])} />
+            <Notice kind="info">{st.data.note}</Notice>
+          </div>
+        )}
+      </Async>
+    </Card>
+  );
+}
+
 const SAMPLE = '[{"type":"FOMC","title":"Decisão do FOMC","ts_utc":"2026-12-09T19:00:00Z","tier":"A"}]';
 
 /** Configurações: modo da IA, token do analista e importação do calendário. */
@@ -87,11 +111,16 @@ export function AiAdmin({ onMsg }: { onMsg: (m: { kind: 'info' | 'bad'; text: st
           <Btn kind="danger" onClick={() => { if (prompt('O veto da IA passará a bloquear entradas. Digite ACTIVATE_AI para confirmar.') === 'ACTIVATE_AI') void post('/api/admin/ai/mode', { mode: 'active', confirm: 'ACTIVATE_AI' }, 'IA ativa.'); }}>Ativa (exige 100 análises avaliadas)</Btn>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <span className="w-28 text-muted">IA nas notícias</span>
+          <Btn onClick={() => void post('/api/admin/news-ai/mode', { mode: 'off' }, 'IA nas notícias desligada.')}>Desligada</Btn>
+          <Btn kind="gold" onClick={() => void post('/api/admin/news-ai/mode', { mode: 'paper' }, 'IA nas notícias em modo virtual.')}>Virtual (padrão)</Btn>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <span className="w-28 text-muted">Token do analista</span>
           <Btn onClick={() => void post('/api/admin/ai/analyst-token', {}, 'Token gerado (o anterior foi revogado).').then((r) => r && setToken((r as J).token))}>Gerar / girar token</Btn>
           {token && <code className="break-all rounded bg-navy/60 p-1 text-xs">{token}</code>}
         </div>
-        {token && <Notice kind="warn">Copie agora e salve como secret ANALYST_TOKEN no GitHub. Ele só envia análises e não aparece de novo.</Notice>}
+        {token && <Notice kind="warn">Copie agora e salve como secret ANALYST_TOKEN no GitHub. Ele só envia análises e o calendário, e não aparece de novo.</Notice>}
         <div>
           <div className="mb-1 text-muted">Importar calendário (JSON: type, title, ts_utc, tier A/B/C/D; actual/consensus/prior opcionais)</div>
           <textarea className="h-28 w-full font-mono text-xs" value={json} onChange={(e) => setJson(e.target.value)} />
