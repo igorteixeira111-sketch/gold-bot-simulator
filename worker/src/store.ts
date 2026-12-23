@@ -1,5 +1,5 @@
 import { defaultConfig, newState } from '@gold/engine';
-import type { EngineConfig, SimState } from '@gold/engine';
+import { HARD_MAX_ENTRIES_PER_DAY, HARD_RISK_PER_TRADE_PCT, type EngineConfig, type SimState } from '@gold/engine';
 import type { Env } from './env';
 
 export type DB = Env['DB'];
@@ -50,7 +50,7 @@ export async function ensureInit(db: DB, now: number): Promise<void> {
   }
   const st = await first<{ id: string }>(db, `SELECT id FROM simulator_state WHERE id = 'live'`);
   if (!st) {
-    await db.prepare(`INSERT OR IGNORE INTO simulator_state (id, epoch, state, enabled, paused, initial_capital, last_candle_ts, locked_until, updated_at) VALUES ('live', 1, ?, 0, 0, ?, NULL, 0, ?)`)
+    await db.prepare(`INSERT OR IGNORE INTO simulator_state (id, epoch, state, enabled, paused, initial_capital, last_candle_ts, locked_until, ai_mode, ai_armed, updated_at) VALUES ('live', 1, ?, 0, 0, ?, NULL, 0, 'shadow', 0, ?)`)
       .bind(JSON.stringify(newState(def)), def.risk.initialCapital, now).run();
   }
 }
@@ -58,6 +58,8 @@ export async function ensureInit(db: DB, now: number): Promise<void> {
 export interface LiveRow {
   epoch: number;
   state: SimState;
+  aiShadowState: SimState | null;
+  aiArmed: boolean;
   enabled: boolean;
   paused: boolean;
   initialCapital: number;
@@ -66,11 +68,33 @@ export interface LiveRow {
 }
 
 export async function loadLive(db: DB): Promise<LiveRow | null> {
-  const r = await first<{ epoch: number; state: string; enabled: number; paused: number; initial_capital: number; last_candle_ts: number | null; locked_until: number }>(
-    db, `SELECT epoch, state, enabled, paused, initial_capital, last_candle_ts, locked_until FROM simulator_state WHERE id = 'live'`);
+  const r = await first<{ epoch: number; state: string; ai_shadow_state: string | null; ai_armed: number; enabled: number; paused: number; initial_capital: number; last_candle_ts: number | null; locked_until: number }>(
+    db, `SELECT epoch, state, ai_shadow_state, ai_armed, enabled, paused, initial_capital, last_candle_ts, locked_until FROM simulator_state WHERE id = 'live'`);
   if (!r) return null;
-  return { epoch: r.epoch, state: JSON.parse(r.state) as SimState, enabled: !!r.enabled, paused: !!r.paused, initialCapital: r.initial_capital, lastCandleTs: r.last_candle_ts, lockedUntil: r.locked_until };
+  return {
+    epoch: r.epoch, state: JSON.parse(r.state) as SimState,
+    aiShadowState: r.ai_shadow_state ? JSON.parse(r.ai_shadow_state) as SimState : null,
+    aiArmed: !!r.ai_armed, enabled: !!r.enabled, paused: !!r.paused,
+    initialCapital: r.initial_capital, lastCandleTs: r.last_candle_ts, lockedUntil: r.locked_until,
+  };
 }
+
+/** Limites operacionais fixos também se aplicam a versões antigas persistidas no D1. */
+export function boundedConfig(cfg: EngineConfig, rearm = false): EngineConfig {
+  return {
+    ...cfg,
+    strategy: { ...cfg.strategy, ...(rearm ? { rearm: true } : {}) },
+    risk: {
+      ...cfg.risk, riskPerTradePct: Math.min(cfg.risk.riskPerTradePct, HARD_RISK_PER_TRADE_PCT),
+      maxDailyLossPct: undefined, maxEntriesPerDay: Math.min(cfg.risk.maxEntriesPerDay, HARD_MAX_ENTRIES_PER_DAY),
+      minLotMaxRiskPct: cfg.risk.minLotMaxRiskPct === undefined
+        ? undefined : Math.min(cfg.risk.minLotMaxRiskPct, HARD_RISK_PER_TRADE_PCT),
+    },
+  };
+}
+
+/** Aplicação dos limites e da regra quantitativa M1 com rearme para avaliação shadow. */
+export const quantitativeConfig = (cfg: EngineConfig): EngineConfig => boundedConfig(cfg, true);
 
 export const utcDay = (sec: number): string => new Date(sec * 1000).toISOString().slice(0, 10);
 

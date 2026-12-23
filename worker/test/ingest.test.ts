@@ -3,6 +3,7 @@ import type { Candle, ClosedTrade, EngineEvent, SimState } from '@gold/engine';
 import { describe, expect, it } from 'vitest';
 import { ProviderError } from '../src/adapters/types';
 import { runCycle } from '../src/ingest';
+import { quantitativeConfig } from '../src/store';
 import { D0, FakeProvider, breakoutDay, enableSim, makeEnv } from './fixtures';
 
 const T = (h: number, m = 0) => D0 + (h * 60 + m) * 60;
@@ -24,6 +25,18 @@ async function liveDay(env: any, p: FakeProvider, from: number, to: number) {
 const liveState = (d1: any): SimState => JSON.parse(d1.scalar(`SELECT state FROM simulator_state WHERE id='live'`));
 
 describe('ciclo agendado (ingestão + simulação + persistência)', () => {
+  it('limites operacionais reduzem versões antigas e removem o halt diário', () => {
+    const old = defaultConfig();
+    old.risk.riskPerTradePct = 2;
+    old.risk.maxDailyLossPct = 2;
+    old.risk.maxEntriesPerDay = 80;
+    old.risk.minLotMaxRiskPct = 3;
+    const effective = quantitativeConfig(old);
+    expect(effective.risk).toMatchObject({ riskPerTradePct: 0.5, maxEntriesPerDay: 50, minLotMaxRiskPct: 0.5 });
+    expect(effective.risk.maxDailyLossPct).toBeUndefined();
+    expect(effective.strategy.rearm).toBe(true);
+  });
+
   it('simulação desligada: não consulta a fonte', async () => {
     const { env } = makeEnv();
     const p = new FakeProvider(breakoutDay());
@@ -40,8 +53,9 @@ describe('ciclo agendado (ingestão + simulação + persistência)', () => {
     await liveDay(env, p, T(6), T(22));
 
     // referência: motor puro com os mesmos candles
-    const cfg = { ...defaultConfig(1) };
-    const ref = runSteps(() => cfg, newState(cfg), series.filter((c) => c.ts >= T(6) - 300 * 60 && c.ts < T(22)), (c) => ({ entriesAllowed: c.ts >= T(6) }));
+    const cfg = { ...defaultConfig(1), strategy: { ...defaultConfig(1).strategy, rearm: true } };
+    const ref = runSteps(() => cfg, newState(cfg), series.filter((c) => c.ts >= T(6) - 300 * 60 && c.ts < T(22)),
+      (c) => ({ entriesAllowed: c.ts >= T(6), aiMode: 'active', aiArmed: true }));
     const refTrades = ref.events.filter((e): e is Extract<EngineEvent, { type: 'trade_close' }> => e.type === 'trade_close').map((e) => e.trade as ClosedTrade);
     const dbTrades = d1.rows<{ id: string; pnl_net: number; exit_reason: string; entry_ts: number }>(`SELECT id, pnl_net, exit_reason, entry_ts FROM trades WHERE mode='live' ORDER BY entry_ts`);
     expect(refTrades.length).toBe(1);

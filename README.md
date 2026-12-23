@@ -20,8 +20,8 @@ GitHub Pages (web/, React+Vite+Tailwind)  ──HTTPS──►  Cloudflare Worke
 
 | Pasta | Conteúdo |
 |---|---|
-| `engine/` | Motor de simulação puro em TypeScript (indicadores, sinais, execução, risco, custos, métricas) + 41 testes |
-| `worker/` | API REST, Cron, adaptadores de dados (`src/adapters/`), persistência D1, migrações (`migrations/`), autenticação admin + 56 testes |
+| `engine/` | Motor de simulação puro em TypeScript (indicadores, sinais, execução, risco, custos, métricas) + 70 testes |
+| `worker/` | API REST, Cron, adaptadores de dados (`src/adapters/`), persistência D1, migrações (`migrations/`), autenticação admin + 92 testes |
 | `web/` | Painel (React + TypeScript + Vite + Tailwind v4 + Lightweight Charts) |
 | `.github/workflows/` | `ci.yml` (typecheck/testes/build), `deploy-pages.yml`, `deploy-worker.yml` (manual) |
 | `docs/` | `ESTRATEGIA.md`, `LIMITACOES.md`, `PUBLICAR.md`, `MANUTENCAO.md` |
@@ -49,7 +49,7 @@ Nada precisa ser instalado no seu computador para publicar: use o navegador ou o
 Licenças e atribuições: [NOTICE](NOTICE).
 
 ## IA (v2)
-Veja `docs/IA.md`: análise de candles por IA via GitHub Actions + GitHub Models (modo observação por padrão), calendário de notícias e filtros. Operação 100% virtual.
+Veja `docs/IA.md`: instalações novas começam em shadow, com sinais M1 e operações hipotéticas separados da conta principal. Operações virtuais exigem modo `active` e armamento manual confirmado. Limites rígidos: risco máximo de 0,5% por operação e até 50 entradas diárias. A pausa imediata desarma a IA. O relatório walk-forward compara a regra com a estratégia-base em períodos OOS, regimes e stress de custos.
 
-## v3: notícias automáticas e IA na notícia
-Calendário oficial (BLS + FOMC) importado por workflow semanal; após eventos fortes, uma IA decide compra/venda **apenas virtual**, medida em R contra duas regras mecânicas. Veja `docs/IA.md`.
+## v3: notícias e avaliação temporal por IA
+Calendário oficial BLS/FOMC importado semanalmente; a análise numérica propõe compra/venda **virtual** a partir de candles M1, sujeita aos controles do motor. A fonte REST é consultada em ciclos de 1–2 min; não é streaming tick a tick. Não há manchetes em tempo real nem integração com Investing.com, e não há garantia de lucro. Veja `docs/IA.md`.

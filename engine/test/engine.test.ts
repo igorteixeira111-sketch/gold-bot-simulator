@@ -249,7 +249,8 @@ describe('configuração', () => {
   it('padrão cumpre a especificação e valida', () => {
     const c = defaultConfig();
     expect(validateConfig(c)).toEqual([]);
-    expect(c.risk).toMatchObject({ initialCapital: 10000, riskPerTradePct: 0.5, maxDailyLossPct: 2, maxEntriesPerDay: 2, maxExposurePct: 100 });
+    expect(c.risk).toMatchObject({ initialCapital: 10000, riskPerTradePct: 0.5, maxEntriesPerDay: 50, maxExposurePct: 100 });
+    expect(c.risk.maxDailyLossPct).toBeUndefined();
     expect(c.strategy).toMatchObject({ rangeStart: '08:00', rangeEnd: '09:00', entryEnd: '17:00', closeAt: '21:30', emaPeriod: 50, rr: 2 });
   });
   it('rejeita configurações inválidas', () => {

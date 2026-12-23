@@ -9,10 +9,10 @@ import { advanceBacktest, createBacktest } from './backtest';
 import { toCsv, type CsvLocale } from './csv';
 import { cfgNum, type Env } from './env';
 import { NEWS_MODES, newsBookSummary } from './newsbook';
-import { AI_MODES, MIN_EVALUATED_FOR_ACTIVE, buildContext, eventStudy, evaluation, getAiMode, latestAnalysis, upsertEvents, validateAnalysis, validateEvents } from './ai';
+import { AI_MODES, buildContext, eventStudy, evaluation, getAiMode, latestAnalysis, upsertEvents, validateAnalysis, validateEvents } from './ai';
 import { backfill, validateSource } from './ingest';
 import { logEvent } from './log';
-import { all, creditsToday, ensureInit, first, loadLive, loadVersions, paramsJson, versionFor, type DB } from './store';
+import { all, creditsToday, ensureInit, first, loadLive, loadVersions, paramsJson, quantitativeConfig, versionFor, type DB } from './store';
 
 export interface Deps { provider: () => CandleProvider; now: () => number }
 
@@ -147,7 +147,7 @@ async function dashboard(env: Env, now: number): Promise<Response> {
     source: { id: sourceId, status: src?.status ?? 'unknown', lastOkAt: src?.last_ok_at ?? null, validatedAt: src?.validated_at ?? null, lastErrorAt: src?.last_error_at ?? null },
     price: last ? { ts: last.ts, time: iso(last.ts), close: last.close, ageSec, fetchedAt: last.fetched_at } : null,
     market: { calendar: cal, state: market, staleAfterSec: maxLatency + 120 },
-    simulator: { enabled: live.enabled, paused: live.paused, haltedToday: s.haltedToday, epoch: live.epoch, lastProcessedTs: live.lastCandleTs, status: !live.enabled ? 'desligado' : live.paused ? 'pausado' : s.haltedToday ? 'suspenso_por_risco' : 'ativo' },
+    simulator: { enabled: live.enabled, paused: live.paused, aiArmed: live.aiArmed, haltedToday: s.haltedToday, epoch: live.epoch, lastProcessedTs: live.lastCandleTs, status: !live.enabled ? 'desligado' : live.paused ? 'pausado' : s.haltedToday ? 'suspenso_por_risco' : 'ativo' },
     capital: { initial: live.initialCapital, balance: s.balance, equity, pnl: equity - live.initialCapital, returnPct: ((equity - live.initialCapital) / live.initialCapital) * 100 },
     openPositions: positions,
     metrics: { ...summary, maxDrawdownPct: s.maxDrawdownPct, closedTrades: summary.trades, openTrades: positions.length },
@@ -312,9 +312,9 @@ async function settings(env: Env, now: number): Promise<Response> {
   const versions = await loadVersions(db);
   const sourceId = env.SOURCE_ID ?? 'twelvedata';
   return json({
-    active: versionFor(versions, now).cfg,
+    active: quantitativeConfig(versionFor(versions, now).cfg),
     versions: versions.map((v) => ({ id: v.id, version: v.version, effectiveFrom: v.effectiveFrom, effectiveFromTime: iso(v.effectiveFrom), createdAt: v.createdAt, createdBy: v.createdBy, note: v.note, params: v.cfg })),
-    simulator: { enabled: live.enabled, paused: live.paused, epoch: live.epoch, initialCapital: live.initialCapital },
+    simulator: { enabled: live.enabled, paused: live.paused, aiArmed: live.aiArmed, aiMode: await getAiMode(db), epoch: live.epoch, initialCapital: live.initialCapital },
     limits: { dailyCreditBudget: cfgNum(env.DAILY_CREDIT_BUDGET, 700), creditsToday: await creditsToday(db, sourceId, now), maxLatencySec: cfgNum(env.MAX_LATENCY_SEC, 240) },
   });
 }
@@ -380,7 +380,8 @@ async function adminRoutes(req: Request, env: Env, u: URL, deps: Deps, user: str
     } else if (action === 'disable') {
       await db.prepare(`UPDATE simulator_state SET enabled = 0, updated_at = ? WHERE id = 'live'`).bind(now).run();
     } else if (action === 'pause' || action === 'resume') {
-      await db.prepare(`UPDATE simulator_state SET paused = ?, updated_at = ? WHERE id = 'live'`).bind(action === 'pause' ? 1 : 0, now).run();
+      await db.prepare(`UPDATE simulator_state SET paused = ?, ai_armed = CASE WHEN ? = 1 THEN 0 ELSE ai_armed END, updated_at = ? WHERE id = 'live'`)
+        .bind(action === 'pause' ? 1 : 0, action === 'pause' ? 1 : 0, now).run();
     } else {
       const body = await readJson(req);
       if (!body || body.confirm !== 'RESET') return err(400, 'Envie {"confirm":"RESET"} (opcional: initialCapital). Isto abre uma nova época e zera o capital virtual.');
@@ -393,12 +394,13 @@ async function adminRoutes(req: Request, env: Env, u: URL, deps: Deps, user: str
       }
       await db.batch([
         db.prepare('DELETE FROM positions WHERE run_id = ?').bind(live.epoch),
-        db.prepare(`UPDATE simulator_state SET epoch = epoch + 1, state = ?, enabled = 0, initial_capital = ?, last_candle_ts = NULL, updated_at = ? WHERE id = 'live'`).bind(JSON.stringify(newState(cfg)), cfg.risk.initialCapital, now),
+        db.prepare(`UPDATE simulator_state SET epoch = epoch + 1, state = ?, ai_shadow_state = ?, ai_mode = 'shadow', ai_armed = 0, paused = 0, enabled = 0, initial_capital = ?, last_candle_ts = NULL, updated_at = ? WHERE id = 'live'`)
+          .bind(JSON.stringify(newState(cfg)), JSON.stringify(newState(cfg)), cfg.risk.initialCapital, now),
       ]);
     }
     await logEvent(env, 'info', 'admin_action', `${user}: simulador ${action}`, undefined, now);
     const after = (await loadLive(db))!;
-    return json({ enabled: after.enabled, paused: after.paused, epoch: after.epoch, initialCapital: after.initialCapital });
+    return json({ enabled: after.enabled, paused: after.paused, aiArmed: after.aiArmed, epoch: after.epoch, initialCapital: after.initialCapital });
   }
 
   if (path === '/api/admin/events' && method === 'POST') {
@@ -418,9 +420,10 @@ async function adminRoutes(req: Request, env: Env, u: URL, deps: Deps, user: str
     if (!v.ok) return err(400, 'análise inválida', { details: v.errors });
     const a = v.value;
     const mode = await getAiMode(db);
-    const r = await db.prepare(`INSERT OR IGNORE INTO ai_analyses (instrument_id, as_of_ts, created_at, model, prompt_version, ai_mode, regime, risk_level, bias, confidence, news_risk, veto, summary, input_hash, raw)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(env.SYMBOL ?? 'XAU/USD', a.asOfTs, now, a.model, a.promptVersion, mode, a.regime, a.riskLevel, a.bias, a.confidence, a.newsRisk, a.veto ? 1 : 0, a.summary, a.inputHash, JSON.stringify(body)).run();
+    const r = await db.prepare(`INSERT OR IGNORE INTO ai_analyses (instrument_id, as_of_ts, created_at, model, prompt_version, ai_mode, regime, risk_level, bias, confidence, news_risk, veto, timing_decision, timing_reason, trade_decision, trade_pattern, trade_reason, summary, input_hash, raw)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(env.SYMBOL ?? 'XAU/USD', a.asOfTs, now, a.model, a.promptVersion, mode, a.regime, a.riskLevel, a.bias, a.confidence, a.newsRisk, a.veto ? 1 : 0, a.timingDecision, a.timingReason,
+        a.tradeDecision, a.tradePattern, a.tradeReason, a.summary, a.inputHash, JSON.stringify(body)).run();
     return json({ stored: r.meta.changes > 0, mode }, r.meta.changes > 0 ? 201 : 200);
   }
 
@@ -449,14 +452,31 @@ async function adminRoutes(req: Request, env: Env, u: URL, deps: Deps, user: str
     const body = await readJson(req);
     const mode = body?.mode;
     if (typeof mode !== 'string' || !(AI_MODES as readonly string[]).includes(mode)) return err(400, 'mode deve ser off, shadow ou active');
-    if (mode === 'active') {
-      if (body?.confirm !== 'ACTIVATE_AI') return err(400, 'Para ativar o veto da IA envie "confirm": "ACTIVATE_AI".');
-      const ev = await evaluation(db, env.SYMBOL ?? 'XAU/USD') as { evaluated: number };
-      if (ev.evaluated < MIN_EVALUATED_FOR_ACTIVE) return err(409, `Modo ativo exige ao menos ${MIN_EVALUATED_FOR_ACTIVE} análises avaliadas (há ${ev.evaluated}). Continue em shadow.`);
-    }
-    await db.prepare(`UPDATE simulator_state SET ai_mode = ? WHERE id = 'live'`).bind(mode).run();
+    if (mode === 'active' && body?.confirm !== 'ACTIVATE_AI') return err(400, 'Para ativar o veto da IA envie "confirm": "ACTIVATE_AI".');
+    await ensureInit(db, now);
+    await db.prepare(`UPDATE simulator_state SET ai_mode = ?, ai_armed = CASE WHEN ? = 'active' THEN ai_armed ELSE 0 END WHERE id = 'live'`).bind(mode, mode).run();
     await logEvent(env, 'info', 'admin_action', `${user}: modo da IA = ${mode}`, undefined, now);
     return json({ mode });
+  }
+
+  if (path === '/api/admin/ai/arm' && method === 'POST') {
+    const body = await readJson(req);
+    if (body?.confirm !== 'ARM_AI') return err(400, 'Confirme explicitamente com {"confirm":"ARM_AI"}.');
+    await ensureInit(db, now);
+    const live = (await loadLive(db))!;
+    const mode = await getAiMode(db);
+    if (mode !== 'active') return err(409, 'Defina primeiro o modo da IA como active; shadow nunca abre posições.');
+    if (live.paused) return err(409, 'Retome a simulação antes de armar a IA.');
+    await db.prepare(`UPDATE simulator_state SET ai_armed = 1, updated_at = ? WHERE id = 'live'`).bind(now).run();
+    await logEvent(env, 'warn', 'admin_action', `${user}: IA armada para operações exclusivamente virtuais`, undefined, now);
+    return json({ aiArmed: true, mode });
+  }
+
+  if (path === '/api/admin/ai/disarm' && method === 'POST') {
+    await ensureInit(db, now);
+    await db.prepare(`UPDATE simulator_state SET ai_armed = 0, updated_at = ? WHERE id = 'live'`).bind(now).run();
+    await logEvent(env, 'info', 'admin_action', `${user}: IA desarmada`, undefined, now);
+    return json({ aiArmed: false });
   }
 
   if (path === '/api/admin/versions' && method === 'POST') {
@@ -466,10 +486,19 @@ async function adminRoutes(req: Request, env: Env, u: URL, deps: Deps, user: str
     const versions = await loadVersions(db);
     const latest = versions[versions.length - 1];
     const errors: string[] = [];
-    const base = { ...(latest.cfg as unknown as Record<string, unknown>) };
-    const strat = { ...(base.strategy as Record<string, unknown>) };
-    strat.filters = { minRangeVsMedian: 0, rangeHistoryDays: 20, maxCostR: 0, ...((strat.filters as object | undefined) ?? {}) };
-    base.strategy = strat;
+    const base: Record<string, unknown> = {
+      ...latest.cfg,
+      risk: { ...latest.cfg.risk, maxDailyLossPct: undefined },
+      strategy: {
+        ...latest.cfg.strategy,
+        filters: {
+          minRangeVsMedian: 0,
+          rangeHistoryDays: 20,
+          maxCostR: 0,
+          ...(latest.cfg.strategy.filters ?? {}),
+        },
+      },
+    };
     const merged = mergeKnown(base, body.params, '', errors) as unknown as EngineConfig;
     if ('versionId' in body.params) errors.push('versionId não pode ser definido');
     if (merged.risk.initialCapital !== latest.cfg.risk.initialCapital) errors.push('initialCapital só muda por /api/admin/simulator/reset');
@@ -536,10 +565,50 @@ async function bootstrap(req: Request, env: Env, deps: Deps): Promise<Response> 
 }
 
 async function aiLatest(env: Env): Promise<Response> {
-  return json({ latest: await latestAnalysis(env.DB, env.SYMBOL ?? 'XAU/USD'), mode: await getAiMode(env.DB) });
+  const live = await first<{ last_candle_ts: number | null; ai_armed: number; epoch: number }>(env.DB, `SELECT last_candle_ts, ai_armed, epoch FROM simulator_state WHERE id = 'live'`);
+  const currentSignal = live?.last_candle_ts == null ? null
+    : await first<{ candle_ts: number; signal_code: number; pattern: string; score: number; body_ratio: number; close_location: number; impulse_atr: number; reason: string }>(
+      env.DB, `SELECT candle_ts, signal_code, pattern, score, body_ratio, close_location, impulse_atr, reason
+        FROM ai_shadow_signals WHERE run_id = ? AND candle_ts = ? ORDER BY instrument_id LIMIT 1`, live.epoch, live.last_candle_ts,
+    );
+  const numericSignal = live?.last_candle_ts == null ? null : currentSignal
+    ? { candle_ts: currentSignal.candle_ts, side: currentSignal.signal_code === 1 ? 'long' : currentSignal.signal_code === -1 ? 'short' : null,
+        status: 'shadow', reason: currentSignal.reason,
+        details: { signalCode: currentSignal.signal_code, pattern: currentSignal.pattern, score: currentSignal.score,
+          bodyRatio: currentSignal.body_ratio, closeLocation: currentSignal.close_location, impulseAtr: currentSignal.impulse_atr } }
+    : { candle_ts: live.last_candle_ts, side: null, status: 'none', reason: 'no_numeric_setup', details: { signalCode: 0, pattern: 'none' } };
+  return json({
+    latest: await latestAnalysis(env.DB, env.SYMBOL ?? 'XAU/USD'), mode: await getAiMode(env.DB),
+    aiArmed: !!live?.ai_armed,
+    numericSignal,
+  });
+}
+
+async function aiShadow(env: Env): Promise<Response> {
+  const live = await first<{ epoch: number }>(env.DB, `SELECT epoch FROM simulator_state WHERE id = 'live'`);
+  const runId = live?.epoch ?? 1;
+  const signals = await all<{ signal_code: number; n: number }>(env.DB,
+    `SELECT signal_code, COUNT(*) AS n FROM ai_shadow_signals WHERE run_id = ? GROUP BY signal_code`, runId);
+  const totals = await first<{ trades: number; wins: number; pnl_net: number | null; costs: number | null; avg_net: number | null }>(env.DB,
+    `SELECT COUNT(*) AS trades, SUM(CASE WHEN pnl_net > 0 THEN 1 ELSE 0 END) AS wins,
+      SUM(pnl_net) AS pnl_net, SUM(cost_spread + cost_slippage + cost_commission + cost_financing) AS costs,
+      AVG(pnl_net) AS avg_net FROM ai_shadow_trades WHERE run_id = ?`, runId);
+  const periods = await all<{ period: string; trades: number; wins: number; pnl_net: number | null }>(env.DB,
+    `SELECT strftime('%Y-%m', exit_ts, 'unixepoch') AS period, COUNT(*) AS trades,
+      SUM(CASE WHEN pnl_net > 0 THEN 1 ELSE 0 END) AS wins, SUM(pnl_net) AS pnl_net
+      FROM ai_shadow_trades WHERE run_id = ? GROUP BY period ORDER BY period`, runId);
+  const equity = await first<{ max_drawdown_pct: number | null }>(env.DB,
+    `SELECT MAX(drawdown_pct) AS max_drawdown_pct FROM ai_shadow_equity WHERE run_id = ?`, runId);
+  return json({
+    runId, signals: { buy: signals.find((r) => r.signal_code === 1)?.n ?? 0, sell: signals.find((r) => r.signal_code === -1)?.n ?? 0, wait: signals.find((r) => r.signal_code === 0)?.n ?? 0 },
+    trades: totals?.trades ?? 0, wins: totals?.wins ?? 0, winRate: totals?.trades ? (totals.wins ?? 0) / totals.trades : null,
+    pnlNet: totals?.pnl_net ?? 0, costs: totals?.costs ?? 0, averageNet: totals?.avg_net ?? null,
+    maxDrawdownPct: equity?.max_drawdown_pct ?? null, periods,
+    note: 'Livro hipotético separado: sinais e operações não alteram a conta principal. Custos aplicados conforme a configuração da estratégia; resultados passados não garantem desempenho futuro.',
+  });
 }
 async function eventsList(env: Env, now: number): Promise<Response> {
-  const rows = await all(env.DB, `SELECT type, title, ts_utc, tier, weight, actual, consensus, prior FROM news_events WHERE ts_utc BETWEEN ? AND ? ORDER BY ts_utc`, now - 7 * 86400, now + 14 * 86400);
+  const rows = await all(env.DB, `SELECT type, title, ts_utc, tier, weight, source, actual, consensus, prior FROM news_events WHERE ts_utc BETWEEN ? AND ? ORDER BY ts_utc`, now - 7 * 86400, now + 14 * 86400);
   return json({ events: rows });
 }
 
@@ -573,6 +642,7 @@ export async function handleRequest(req: Request, env: Env, deps: Deps): Promise
         case '/api/settings': res = await settings(env, now); break;
         case '/api/ai/context': res = json(await buildContext(env, now)); break;
         case '/api/ai/latest': res = await aiLatest(env); break;
+        case '/api/ai/shadow': res = await aiShadow(env); break;
         case '/api/ai/evaluation': res = json(await evaluation(env.DB, env.SYMBOL ?? 'XAU/USD')); break;
         case '/api/gates': res = await gatesEndpoint(env); break;
         case '/api/news-ai': res = json(await newsBookSummary(env.DB)); break;

@@ -1,4 +1,4 @@
-// Importa automaticamente o calendário (BLS + FOMC) para o app. Roda no GitHub Actions toda semana.
+// Importa automaticamente o calendário oficial (BLS + FOMC) para o app.
 // Uso: API_URL=... ANALYST_TOKEN=... node scripts/sync-calendar.mjs [--dry]
 import { readFileSync } from 'node:fs';
 import { blsEvents, fomcEvents, windowed } from './calendar-lib.mjs';
@@ -15,7 +15,10 @@ async function main() {
   const bls = blsEvents(await res.text());
   const fomc = fomcEvents(JSON.parse(readFileSync(new URL('./fomc-dates.json', import.meta.url), 'utf8')).dates);
   const now = Math.floor(Date.now() / 1000);
-  const events = windowed([...bls, ...fomc], now - 86400, now + 120 * 86400);
+  const events = windowed([
+    ...bls.map((e) => ({ ...e, source: 'BLS' })),
+    ...fomc.map((e) => ({ ...e, source: 'FOMC' })),
+  ], now - 86400, now + 120 * 86400);
   console.log(`Eventos na janela (-1 a +120 dias): ${events.length} (BLS ${bls.length} no arquivo, FOMC ${fomc.length} no arquivo).`);
   if (dry) { for (const e of events) console.log(new Date(e.ts_utc * 1000).toISOString(), e.tier, e.type); return; }
   if (events.length === 0) { console.log('Nada a importar.'); return; }

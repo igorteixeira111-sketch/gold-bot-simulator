@@ -35,5 +35,5 @@ CREATE TABLE ai_analyses (
 CREATE INDEX idx_ai_asof ON ai_analyses (instrument_id, as_of_ts);
 
 ALTER TABLE signals ADD COLUMN shadow TEXT;
-ALTER TABLE simulator_state ADD COLUMN ai_mode TEXT NOT NULL DEFAULT 'shadow';
+ALTER TABLE simulator_state ADD COLUMN ai_mode TEXT NOT NULL DEFAULT 'active';
 ALTER TABLE admin_users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin';

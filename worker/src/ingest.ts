@@ -1,11 +1,11 @@
-import { findGaps, gapIsScheduledClosure, isClosed, marketCalendar, minuteOfDay, weekday } from '@gold/engine';
+import { findGaps, gapIsScheduledClosure, isClosed, marketCalendar, minuteOfDay, newState, weekday } from '@gold/engine';
 import type { Candle } from '@gold/engine';
 import { ProviderError, type CandleProvider } from './adapters/types';
 import { cfgNum, type Env } from './env';
 import { logEvent } from './log';
-import { blackoutEvents, getAiMode, inBlackout, recentAnalyses, vetoFor } from './ai';
-import { eventStatements, positionStatements, processCandles } from './sim';
-import { addCredits, all, creditsToday, ensureInit, first, loadLive, loadVersions, versionFor, type DB } from './store';
+import { blackoutEvents, getAiMode, inBlackout, recentAnalyses, tradeSignalFor, vetoFor } from './ai';
+import { eventStatements, positionStatements, processCandles, shadowStatements } from './sim';
+import { addCredits, all, creditsToday, ensureInit, first, loadLive, loadVersions, quantitativeConfig, versionFor, type DB } from './store';
 
 export interface CycleResult {
   status: 'ok' | 'skipped' | 'error';
@@ -129,12 +129,31 @@ export async function runCycle(env: Env, provider: CandleProvider, now: number):
       const { state, tagged } = processCandles(
         live.state,
         pending.map((r) => ({ ts: r.ts, open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume })),
-        (ts) => versionFor(versions, ts).cfg,
+        (ts) => quantitativeConfig(versionFor(versions, ts).cfg),
         (c) => {
-          if (live.paused) return { entriesAllowed: false, suppressReason: 'paused' };
           const late = (fetchedAt.get(c.ts) ?? now) - (c.ts + 60) > maxLatency;
-          if (late) { stale++; return { entriesAllowed: false, suppressReason: bootstrap ? 'warmup' : 'stale' }; }
-          return { entriesAllowed: true, blackout: inBlackout(newsTimes, c.ts + 60), aiVeto: vetoFor(analyses, c.ts + 60, aiMode) };
+          if (late) stale++;
+          const canEnter = live.aiArmed && aiMode === 'active' && !live.paused && !late && !bootstrap;
+          return {
+            entriesAllowed: canEnter,
+            suppressReason: live.paused ? 'paused' : aiMode !== 'active' ? 'ai_mode_not_active' : !live.aiArmed ? 'ai_unarmed' : late ? bootstrap ? 'warmup' : 'stale' : undefined,
+            blackout: inBlackout(newsTimes, c.ts + 60), aiMode, aiArmed: live.aiArmed,
+            aiVeto: vetoFor(analyses, c.ts + 60, aiMode),
+            aiTrade: tradeSignalFor(analyses, c.ts + 60, aiMode),
+          };
+        },
+      );
+      const shadowStart = live.aiShadowState ?? newState(quantitativeConfig(versionFor(versions, pending[0].ts).cfg));
+      const { state: aiShadowState, tagged: shadowTagged } = processCandles(
+        shadowStart,
+        pending.map((r) => ({ ts: r.ts, open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume })),
+        (ts) => quantitativeConfig(versionFor(versions, ts).cfg),
+        (c) => {
+          const late = (fetchedAt.get(c.ts) ?? now) - (c.ts + 60) > maxLatency;
+          return {
+            entriesAllowed: !late && !bootstrap, suppressReason: bootstrap ? 'warmup' : 'stale',
+            blackout: inBlackout(newsTimes, c.ts + 60), aiMode: 'active', aiArmed: true, numericAnalysis: true,
+          };
         },
       );
       if (stale > 0 && !bootstrap) result.mode = 'recovery';
@@ -142,8 +161,10 @@ export async function runCycle(env: Env, provider: CandleProvider, now: number):
       const ctx = { mode: 'live' as const, runId: live.epoch, instrument: symbol, now };
       const stmts = [
         ...eventStatements(db, ctx, tagged),
+        ...shadowStatements(db, ctx, shadowTagged),
         ...positionStatements(db, ctx, state),
-        db.prepare(`UPDATE simulator_state SET state = ?, last_candle_ts = ?, updated_at = ? WHERE id = 'live'`).bind(JSON.stringify(state), lastTs, now),
+        db.prepare(`UPDATE simulator_state SET state = ?, ai_shadow_state = ?, last_candle_ts = ?, updated_at = ? WHERE id = 'live'`)
+          .bind(JSON.stringify(state), JSON.stringify(aiShadowState), lastTs, now),
       ];
       await db.batch(stmts); // atômico: eventos + posição + estado avançam juntos
       result.processed = pending.length;

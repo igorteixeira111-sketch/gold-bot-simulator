@@ -1,9 +1,8 @@
-// Analista de IA do Gold Bot Simulator V2.
+// Analista de IA do Gold Bot Simulator.
 // GitHub Models + Cloudflare Worker.
 //
-// SOMENTE ANÁLISE:
-// - Não envia ordens reais ou demonstrativas.
-// - Não altera posições diretamente.
+// - Pode propor entradas exclusivamente virtuais; o motor aplica risco e execução.
+// - Nunca envia ordens reais ou demonstrativas.
 // - Utiliza dados reais armazenados.
 // - Envia análises estruturadas ao backend.
 // - Mantém autenticação por GitHub Secrets.
@@ -15,7 +14,7 @@ const ANALYST_TOKEN = process.env.ANALYST_TOKEN ?? '';
 const GH_TOKEN = process.env.GITHUB_TOKEN ?? '';
 
 const MODEL = process.env.AI_MODEL || 'openai/gpt-4o-mini';
-const PROMPT_VERSION = 'v1';
+const PROMPT_VERSION = 'v3';
 
 const MODELS_URL =
   'https://models.github.ai/inference/chat/completions';
@@ -60,10 +59,19 @@ REGRAS OBRIGATÓRIAS:
 5. Identifique o regime de mercado.
 6. Classifique o nível de risco.
 7. Identifique o viés provável dos próximos 60 minutos.
-8. Utilize baixa confiança quando houver incerteza.
-9. Utilize veto=true somente quando houver risco elevado:
-   - Notícias A/B em menos de 30 minutos.
-   - Volatilidade claramente anormal.
+8. Examine os candles M5 OHLC e nomeie apenas padrões reconhecíveis nos dados (ex.: engolfo, pin bar/hammer, doji, inside bar ou momentum). Se não houver padrão claro, use "none".
+9. Emita uma decisão direcional somente quando um padrão sustentado pelos candles indicar uma oportunidade clara:
+   - "long": propor compra virtual.
+   - "short": propor venda virtual.
+   - "none": não propor entrada.
+   A decisão será apenas um sinal para o motor de simulação, que ainda aplica janela, notícias, risco, lote mínimo, stop, alvo e custos.
+   Só use long/short com confiança >= 0.65, risco diferente de "high" e timing_decision "now". Confiança não é probabilidade calibrada.
+10. Utilize baixa confiança quando houver incerteza.
+11. Avalie explicitamente o MOMENTO atual:
+   - "now": não há motivo temporal claro para esperar; não significa que exista sinal de entrada.
+   - "wait": evento econômico A/B entre 15 minutos antes e 30 minutos depois, volatilidade claramente anormal, dados insuficientes ou incerteza relevante.
+   - Não invente uma hora futura ótima. A decisão será reavaliada na próxima análise.
+12. Use somente o calendário informado, que contém eventos oficiais BLS/FOMC; ele não contém manchetes nem surpresas de mercado.
 
 Responda SOMENTE com um objeto JSON válido.
 
@@ -75,7 +83,11 @@ Campos obrigatórios:
   "bias": "up|down|neutral",
   "confidence": 0.0,
   "news_risk": "none|low|high",
-  "veto": false,
+  "timing_decision": "now|wait",
+  "timing_reason": "Motivo temporal em português com até 300 caracteres",
+  "trade_decision": "long|short|none",
+  "trade_pattern": "Padrão identificado ou none, até 80 caracteres",
+  "trade_reason": "Justificativa baseada nos candles, até 300 caracteres",
   "summary": "Resumo em português com até 300 caracteres"
 }
 
@@ -166,10 +178,34 @@ function validateAnalysis(analysis) {
     );
   }
 
-  if (typeof analysis.veto !== 'boolean') {
-    throw new Error(
-      'Campo veto deve ser booleano.'
-    );
+  if (analysis.timing_decision !== 'now' && analysis.timing_decision !== 'wait') {
+    throw new Error('Campo timing_decision inválido.');
+  }
+
+  if (
+    typeof analysis.timing_reason !== 'string' ||
+    !analysis.timing_reason.trim() ||
+    analysis.timing_reason.length > 300
+  ) {
+    throw new Error('Campo timing_reason ausente ou inválido.');
+  }
+
+  if (!['long', 'short', 'none'].includes(analysis.trade_decision)) {
+    throw new Error('Campo trade_decision inválido.');
+  }
+  if (
+    typeof analysis.trade_pattern !== 'string' ||
+    !analysis.trade_pattern.trim() ||
+    analysis.trade_pattern.length > 80
+  ) {
+    throw new Error('Campo trade_pattern ausente ou inválido.');
+  }
+  if (
+    typeof analysis.trade_reason !== 'string' ||
+    !analysis.trade_reason.trim() ||
+    analysis.trade_reason.length > 300
+  ) {
+    throw new Error('Campo trade_reason ausente ou inválido.');
   }
 
   if (
@@ -347,24 +383,35 @@ async function main() {
   }
 
   validateAnalysis(analysis);
+  analysis.veto = analysis.timing_decision === 'wait';
+  if (analysis.trade_decision !== 'none' && (
+    analysis.confidence < 0.65 ||
+    analysis.risk_level === 'high' ||
+    analysis.timing_decision !== 'now'
+  )) {
+    analysis.trade_decision = 'none';
+    analysis.trade_reason = 'Sinal descartado pelo limite de confiança, risco ou espera.';
+  }
 
   // ----------------------------------------------------------
   // 5. APLICAR SALVAGUARDA DE NOTÍCIAS
   // ----------------------------------------------------------
 
-  const imminentNews = (
+  const imminentEvent = (
     Array.isArray(ctx.events) ? ctx.events : []
   ).some((event) =>
     event.weight >= 0.5 &&
-    event.minutes_from_now > -30 &&
-    event.minutes_from_now < 30
+    event.minutes_from_now >= -30 &&
+    event.minutes_from_now <= 15
   );
 
-  if (
-    imminentNews &&
-    analysis.news_risk === 'none'
-  ) {
+  if (imminentEvent) {
+    analysis.timing_decision = 'wait';
+    analysis.timing_reason = 'Evento oficial A/B dentro da janela de proteção; aguardar e reavaliar.';
+    analysis.veto = true;
     analysis.news_risk = 'high';
+    analysis.trade_decision = 'none';
+    analysis.trade_reason = 'Sinal cancelado pela janela de proteção de notícia.';
   }
 
   // ----------------------------------------------------------
@@ -387,6 +434,16 @@ async function main() {
     confidence: analysis.confidence,
 
     news_risk: analysis.news_risk,
+
+    timing_decision: analysis.timing_decision,
+
+    timing_reason: analysis.timing_reason.slice(0, 300),
+
+    trade_decision: analysis.trade_decision,
+
+    trade_pattern: analysis.trade_pattern.slice(0, 80),
+
+    trade_reason: analysis.trade_reason.slice(0, 300),
 
     veto: analysis.veto,
 
@@ -426,6 +483,9 @@ async function main() {
     `regime=${out.regime}, ` +
     `risco=${out.risk_level}, ` +
     `viés=${out.bias}, ` +
+    `timing=${out.timing_decision}, ` +
+    `trade=${out.trade_decision}, ` +
+    `pattern=${out.trade_pattern}, ` +
     `veto=${out.veto}`
   );
 }

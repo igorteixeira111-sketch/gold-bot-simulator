@@ -2,7 +2,7 @@ import { newState, summarize, validateConfig } from '@gold/engine';
 import type { ClosedTrade } from '@gold/engine';
 import { cfgNum, type Env } from './env';
 import { eventStatements, processCandles } from './sim';
-import { all, first, loadVersions } from './store';
+import { all, boundedConfig, first, loadVersions } from './store';
 
 export async function createBacktest(env: Env, versionId: number | null, fromTs: number, toTs: number, now: number): Promise<{ id: number } | { error: string }> {
   const db = env.DB;
@@ -10,14 +10,15 @@ export async function createBacktest(env: Env, versionId: number | null, fromTs:
   const versions = await loadVersions(db);
   const v = versionId === null ? versions[versions.length - 1] : versions.find((x) => x.id === versionId);
   if (!v) return { error: 'versão inexistente' };
-  const errs = validateConfig(v.cfg);
+  const cfg = boundedConfig(v.cfg);
+  const errs = validateConfig(cfg);
   if (errs.length) return { error: `versão inválida: ${errs.join('; ')}` };
   const info = await first<{ n: number; lo: number | null; hi: number | null }>(db, `SELECT COUNT(*) AS n, MIN(ts) AS lo, MAX(ts) AS hi FROM candles WHERE instrument_id = ? AND ts >= ? AND ts <= ?`, symbol, fromTs, toTs);
   if (!info || info.n < 200) return { error: `dados reais insuficientes no período (${info?.n ?? 0} candles; mínimo 200). Use o backfill primeiro.` };
   const unexpected = (await all<{ missing_candles: number; kind: string }>(db, `SELECT missing_candles, kind FROM data_gaps WHERE instrument_id = ? AND from_ts >= ? AND to_ts <= ?`, symbol, fromTs, toTs));
   const dataRange = { first: info.lo, last: info.hi, candles: info.n, unexpectedGaps: unexpected.filter((g) => g.kind === 'unexpected').length, missingInUnexpected: unexpected.filter((g) => g.kind === 'unexpected').reduce((a, g) => a + g.missing_candles, 0) };
   const r = await db.prepare(`INSERT INTO backtest_runs (strategy_version_id, from_ts, to_ts, status, state, total, data_range, created_at) VALUES (?,?,?,?,?,?,?,?)`)
-    .bind(v.id, fromTs, toTs, 'running', JSON.stringify(newState(v.cfg)), info.n, JSON.stringify(dataRange), now).run();
+    .bind(v.id, fromTs, toTs, 'running', JSON.stringify(newState(cfg)), info.n, JSON.stringify(dataRange), now).run();
   return { id: Number(r.meta.last_row_id) };
 }
 
@@ -35,7 +36,8 @@ export async function advanceBacktest(env: Env, id: number, now: number): Promis
   const rows = await all<{ ts: number; open: number; high: number; low: number; close: number; volume: number | null }>(
     db, `SELECT ts, open, high, low, close, volume FROM candles WHERE instrument_id = ? AND ts >= ? AND ts > ? AND ts <= ? ORDER BY ts LIMIT ?`,
     symbol, run.from_ts, run.cursor_ts ?? 0, run.to_ts, chunk);
-  const { state, tagged } = processCandles(JSON.parse(run.state), rows, () => v.cfg, () => ({ entriesAllowed: true }));
+  const cfg = boundedConfig(v.cfg);
+  const { state, tagged } = processCandles(JSON.parse(run.state), rows, () => cfg, () => ({ entriesAllowed: true }));
   const done = rows.length < chunk;
   const processed = run.processed + rows.length;
   const ctx = { mode: 'backtest' as const, runId: run.id, instrument: symbol, now };
@@ -48,7 +50,7 @@ export async function advanceBacktest(env: Env, id: number, now: number): Promis
       ...tr.map((t) => ({ entryTs: t.entry_ts, exitTs: t.exit_ts, pnlNet: t.pnl_net, pnlGross: t.pnl_gross, costsTotal: t.cost_spread + t.cost_slippage + t.cost_commission + t.cost_financing, atrEntry: t.atr_entry })),
       ...extra.map((t) => ({ entryTs: t.entryTs, exitTs: t.exitTs, pnlNet: t.pnlNet, pnlGross: t.pnlGross, costsTotal: t.costSpread + t.costSlippage + t.costCommission + t.costFinancing, atrEntry: t.atrEntry })),
     ];
-    const summary = { ...summarize(all2, v.cfg.risk.initialCapital), maxDrawdownPct: state.maxDrawdownPct, openPositionAtEnd: state.position !== null, finalBalance: state.balance };
+    const summary = { ...summarize(all2, cfg.risk.initialCapital), maxDrawdownPct: state.maxDrawdownPct, openPositionAtEnd: state.position !== null, finalBalance: state.balance };
     stmts.push(db.prepare(`UPDATE backtest_runs SET status='done', cursor_ts=?, state=?, processed=?, summary=?, finished_at=? WHERE id=?`)
       .bind(rows.length ? rows[rows.length - 1].ts : run.cursor_ts, JSON.stringify(state), processed, JSON.stringify(summary), now, run.id));
   } else {

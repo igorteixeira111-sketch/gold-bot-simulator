@@ -263,6 +263,8 @@ describe('relatórios com dados persistidos (ciclo ao vivo real do motor)', () =
     const token = await s.boot();
     await s.call('POST', '/api/admin/source/validate', { token });
     await s.call('POST', '/api/admin/simulator/enable', { token });
+    await s.call('POST', '/api/admin/ai/mode', { token, body: { mode: 'active', confirm: 'ACTIVATE_AI' } });
+    await s.call('POST', '/api/admin/ai/arm', { token, body: { confirm: 'ARM_AI' } });
     // ciclos de 06:00 a 22:00 (como o cron faria); depois 'now' fixo do handler só afeta dashboard
     for (let t = T(6); t < T(22); t += 120) {
       s.p.now = t + 5;

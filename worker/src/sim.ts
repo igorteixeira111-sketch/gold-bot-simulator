@@ -35,7 +35,9 @@ export function eventStatements(db: DB, ctx: PersistCtx, tagged: Tagged[]): D1Pr
       case 'signal':
         out.push(db.prepare(`INSERT OR IGNORE INTO signals (mode, run_id, strategy_version_id, instrument_id, candle_ts, side, status, reason, price, details, created_at, shadow) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
           .bind(mode, runId, versionId, instrument, ev.ts, ev.side, ev.status, ev.reason, ev.price,
-            JSON.stringify({ stopDist: ev.stopDist, targetDist: ev.targetDist, ema: ev.ema, atr: ev.atr, rangeHi: ev.rangeHi, rangeLo: ev.rangeLo, costR: ev.costR }), now, ev.shadow ?? null));
+            JSON.stringify({ stopDist: ev.stopDist, targetDist: ev.targetDist, ema: ev.ema, atr: ev.atr, rangeHi: ev.rangeHi, rangeLo: ev.rangeLo, costR: ev.costR,
+              ...(ev.numeric ? { signalSource: 'quantitative_m1', ...ev.numeric } : {}),
+              ...(ev.ai ? { aiPattern: ev.ai.pattern, aiReason: ev.ai.reason, aiConfidence: ev.ai.confidence } : {}) }), now, ev.shadow ?? null));
         break;
       case 'order':
         out.push(db.prepare(`INSERT INTO virtual_orders (mode, run_id, strategy_version_id, instrument_id, signal_ts, kind, side, status, reason, filled_ts, fill_price, lots, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -66,6 +68,34 @@ export function eventStatements(db: DB, ctx: PersistCtx, tagged: Tagged[]): D1Pr
         break;
       case 'trade_open':
         break; // posição aberta é sincronizada a partir do estado final (positionStatements)
+      case 'quant_signal':
+        break; // decisões M1 são gravadas separadamente pelo portfólio shadow
+    }
+  }
+  return out;
+}
+
+/** Persiste sinais de todos os candles elegíveis e operações hipotéticas sem tocar em trades/positions live. */
+export function shadowStatements(db: DB, ctx: PersistCtx, tagged: Tagged[]): D1PreparedStatement[] {
+  const out: D1PreparedStatement[] = [];
+  for (const { ev } of tagged) {
+    if (ev.type === 'quant_signal') {
+      out.push(db.prepare(`INSERT OR IGNORE INTO ai_shadow_signals
+        (run_id, instrument_id, candle_ts, signal_code, pattern, score, body_ratio, close_location, impulse_atr, reason, created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(ctx.runId, ctx.instrument, ev.ts, ev.signalCode, ev.pattern, ev.score, ev.bodyRatio, ev.closeLocation, ev.impulseAtr, ev.reason, ctx.now));
+    } else if (ev.type === 'trade_close') {
+      const t = ev.trade;
+      out.push(db.prepare(`INSERT OR IGNORE INTO ai_shadow_trades
+        (run_id,id,strategy_version_id,instrument_id,side,lots,entry_ts,exit_ts,entry_price,exit_price,stop,target,
+         cost_spread,cost_slippage,cost_commission,cost_financing,pnl_gross,pnl_net,risk_usd,entry_reason,exit_reason,ambiguous)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(ctx.runId, t.id, t.versionId, ctx.instrument, t.side, t.lots, t.entryTs, t.exitTs, t.entryPrice, t.exitPrice,
+          t.stop, t.target, t.costSpread, t.costSlippage, t.costCommission, t.costFinancing, t.pnlGross, t.pnlNet,
+          t.riskUsd, t.entryReason, t.exitReason, t.ambiguous ? 1 : 0));
+    } else if (ev.type === 'equity') {
+      out.push(db.prepare(`INSERT OR IGNORE INTO ai_shadow_equity (run_id,ts,balance,equity,drawdown_pct) VALUES (?,?,?,?,?)`)
+        .bind(ctx.runId, ev.ts, ev.balance, ev.equity, ev.drawdownPct));
     }
   }
   return out;

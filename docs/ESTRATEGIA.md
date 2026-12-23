@@ -13,6 +13,8 @@ Todos os horários são **UTC**. Parâmetros padrão (editáveis em Configuraç�
 | Encerramento por horário | 21:30 |
 | Folga do rompimento | US$ 0,00 |
 | Mínimo de candles na faixa | 45 de 60 |
+| Risco máximo por operação | 0,5% do patrimônio |
+| Entradas máximas por dia | 50 |
 
 ## Como cada sinal é calculado
 
@@ -21,10 +23,10 @@ Todos os horários são **UTC**. Parâmetros padrão (editáveis em Configuraç�
    - **Compra**: `close > hi + folga` **e** `close > EMA50` (confirmação de tendência).
    - **Venda**: `close < lo − folga` **e** `close < EMA50`.
 3. Exige indicadores prontos (histórico suficiente para EMA e ATR). Sem histórico suficiente o sinal é registrado como *suprimido (warmup)* e não vira operação.
-4. **Um sinal por dia** (o primeiro rompimento válido). Por isso o limite de 2 entradas/dia funciona como teto, mas esta estratégia, sozinha, não chega a usá-lo.
+4. A estratégia-base aceita o primeiro rompimento válido. Na regra quantitativa ativa, pode haver rearme após um fechamento de volta dentro da faixa; permanece sujeita ao limite rígido de 50 entradas/dia.
 5. **Stop Loss** = preço de execução ∓ distância do stop; **Take Profit** = preço de execução ± distância × R.
 6. **Encerramento por horário**: a posição aberta é fechada na abertura do primeiro candle ≥ 21:30 (ou do primeiro candle do dia seguinte, marcado `time_close_late`).
-7. **Suspensão por risco**: se a queda do patrimônio marcado a mercado no dia (realizado + aberto) atingir o limite (2% do patrimônio no início do dia), novas entradas ficam bloqueadas no dia e a posição aberta é encerrada na abertura do candle seguinte.
+7. **Limites**: cada entrada respeita teto de 0,5% de risco, limite de 50 entradas por dia, exposição e margem. Não há suspensão automática por perda diária, drawdown acumulado ou sequência de perdas; use a pausa imediata para interromper entradas.
 
 ## Política de execução (sem otimismo artificial)
 
@@ -33,7 +35,7 @@ Todos os horários são **UTC**. Parâmetros padrão (editáveis em Configuraç�
 - A série é de **preço único** (tratado como médio). Compra paga `preço + spread/2 + slippage`; venda recebe `preço − spread/2 − slippage` (valores **estimados**, configuráveis).
 - Stop/alvo são avaliados contra Bid/Ask derivados, usando máxima/mínima do candle. **Se stop e alvo são tocados no mesmo candle, vale o stop** e a operação é marcada `ambíguo` (não há dados intrabar para saber a ordem).
 - Gap que ultrapassa stop/alvo executa na **abertura** do candle (não no preço do stop/alvo).
-- **Dimensionamento**: lotes = mínimo entre (risco 0,5% ÷ perda por lote até o stop, já com custos de saída), (exposição nominal ≤ 100% do patrimônio) e (margem com alavancagem simulada 20×); arredondado para baixo no passo de lote (mín. 0,01; 1 lote = 100 oz — **confira o contrato da sua corretora**, ele não é universal).
+- **Dimensionamento**: lotes = mínimo entre (risco até 0,5% ÷ perda por lote até o stop, já com custos de saída), (exposição nominal configurada) e (margem com alavancagem simulada); arredondado para baixo no passo de lote (mín. 0,01; 1 lote = 100 oz — **confira o contrato da sua corretora**, ele não é universal).
 - Custos: spread, slippage, comissão por lote, financiamento por lote/noite. Todos rotulados **estimados** (a fonte gratuita não tem Bid/Ask).
 
 ## Recuperação e dados desatualizados
@@ -43,4 +45,6 @@ Todos os horários são **UTC**. Parâmetros padrão (editáveis em Configuraç�
 - Reinício: o estado completo (posição, ordens pendentes, indicadores, contadores do dia) é persistido; chaves únicas impedem repetir sinal, ordem ou operação.
 
 ## v2: filtros opcionais e notícias
-- H2 filtro de volatilidade (faixa ≥ N × mediana), H4 portão de custo (custo ≤ N × R), H3 bloqueio por notícias de peso A/B, veto de IA (observação por padrão). Todos desligados/observação até validação fora da amostra (60/20/20, no máximo 8 variantes).
+- H2 filtro de volatilidade (faixa ≥ N × mediana), H4 portão de custo (custo ≤ N × R), H3 bloqueio por notícias de peso A/B e veto temporal por análise externa recente. Se a análise externa estiver ausente, o sinal quantitativo local continua sujeito aos filtros de candle, risco e notícias; a indisponibilidade não cria um sinal.
+- O modo `shadow` é padrão e registra os sinais `+1/−1/0` e operações hipotéticas em estado separado, sem posições na conta principal. `active` só habilita a regra M1: armamento manual separado (`ARM_AI`) é obrigatório. A confirmação quantitativa substitui o gatilho mecânico simples e exige direção do candle alinhada ao rompimento, corpo ≥55% da amplitude, fechamento na faixa direcional externa de 30%, amplitude ≤2,5 ATR e score ≥0,75. A análise externa recente pode vetar divergências/risco alto; indisponibilidade dela não impede a análise quantitativa. Ordens resultantes são exclusivamente virtuais.
+- A pausa imediata desarma a IA e bloqueia entradas; retomar não rearma. Posições abertas continuam sendo geridas.

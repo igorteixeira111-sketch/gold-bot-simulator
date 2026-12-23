@@ -11,7 +11,8 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
-    "robustness": "vite-node scripts/robustness.ts --"
+    "robustness": "vite-node scripts/robustness.ts --",
+    "walk-forward": "vite-node scripts/walk-forward.ts --"
   },
   "devDependencies": {
     "typescript": "^5.6.0",

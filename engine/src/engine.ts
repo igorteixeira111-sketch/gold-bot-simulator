@@ -1,6 +1,7 @@
 import type {
   Candle, ClosedTrade, EngineConfig, EngineEvent, PendingOrder, Position, Side, SimState, StepOptions, StepOutput,
 } from './types';
+import { HARD_MAX_ENTRIES_PER_DAY, HARD_RISK_PER_TRADE_PCT } from './types';
 import { dayKey, hm, minuteOfDay } from './time';
 import { indReady, newInd, updateInd } from './indicators';
 import { validateCandle } from './validate';
@@ -21,6 +22,33 @@ function median(a: number[]): number {
   const b = [...a].sort((x, y) => x - y);
   const m = Math.floor(b.length / 2);
   return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
+}
+
+function numericCandleScore(c: Candle, side: Side | null, boundary: number, atr: number) {
+  const candleRange = c.high - c.low;
+  if (candleRange <= 0 || atr <= 0 || side === null) {
+    return { signalCode: 0 as const, pattern: 'none', score: 0, bodyRatio: 0, closeLocation: 0, impulseAtr: 0, reason: 'no_breakout' };
+  }
+  const bodyRatio = Math.abs(c.close - c.open) / candleRange;
+  const closeRaw = (c.close - c.low) / candleRange;
+  const closeLocation = side === 'long' ? closeRaw : 1 - closeRaw;
+  const breakoutDistance = side === 'long' ? c.close - boundary : boundary - c.close;
+  const breakoutStrength = Math.min(1, Math.max(0, breakoutDistance / (atr * 0.25)));
+  const impulseAtr = candleRange / atr;
+  const directionMatches = side === 'long' ? c.close > c.open : c.close < c.open;
+  const score = 0.4 * bodyRatio + 0.3 * closeLocation + 0.3 * breakoutStrength;
+  let reason = 'confirmed';
+  if (!directionMatches) reason = 'candle_direction_mismatch';
+  else if (bodyRatio < 0.55) reason = 'small_candle_body';
+  else if (closeLocation < 0.7) reason = 'weak_close';
+  else if (impulseAtr > 2.5) reason = 'oversized_candle';
+  else if (score < 0.75) reason = 'low_score';
+  const accepted = reason === 'confirmed';
+  return {
+    signalCode: accepted ? (side === 'long' ? 1 : -1) as -1 | 1 : 0 as const,
+    pattern: accepted ? side === 'long' ? 'bullish_momentum_candle' : 'bearish_momentum_candle' : 'none',
+    score: r6(score), bodyRatio: r6(bodyRatio), closeLocation: r6(closeLocation), impulseAtr: r6(impulseAtr), reason,
+  };
 }
 
 export function newState(cfg: EngineConfig): SimState {
@@ -69,11 +97,11 @@ function nightsBetween(a: number, b: number): number {
 
 function closeTrade(
   cfg: EngineConfig, s: SimState, ts: number, exitSeries: number, reason: string,
-  slippedExit: boolean, ambiguous: boolean, events: EngineEvent[],
+  slippedExit: boolean, ambiguous: boolean, events: EngineEvent[], slippageUsd: number,
 ): void {
   const p = s.position!;
   const hs = cfg.costs.spreadUsd / 2;
-  const slip = slippedExit ? cfg.costs.slippageUsd : 0;
+  const slip = slippedExit ? slippageUsd : 0;
   const oz = p.lots * cfg.instrument.contractOz;
   const dir = p.side === 'long' ? 1 : -1;
   const exitFill = p.side === 'long' ? exitSeries - hs - slip : exitSeries + hs + slip;
@@ -103,20 +131,21 @@ function closeTrade(
 }
 
 /** Executa a ordem de entrada pendente no open do candle c. */
-function fillEntry(cfg: EngineConfig, s: SimState, c: Candle, o: Extract<PendingOrder, { kind: 'entry' }>, events: EngineEvent[]): void {
+function fillEntry(cfg: EngineConfig, s: SimState, c: Candle, o: Extract<PendingOrder, { kind: 'entry' }>, events: EngineEvent[], slippageUsd: number): void {
   const cancel = (reason: string) => {
     events.push({ type: 'order', ts: c.ts, kind: 'entry', side: o.side, status: 'cancelled', reason, signalTs: o.signalTs });
   };
   const m = minuteOfDay(c.ts);
   if (m >= hm(cfg.strategy.closeAt)) return cancel('after_close_time');
   if (s.haltedToday) return cancel('daily_loss_halt');
-  if (s.entriesToday >= cfg.risk.maxEntriesPerDay) return cancel('max_entries');
+  if (s.entriesToday >= Math.min(cfg.risk.maxEntriesPerDay, HARD_MAX_ENTRIES_PER_DAY)) return cancel('max_entries');
   const hs = cfg.costs.spreadUsd / 2;
-  const slip = cfg.costs.slippageUsd;
+  const slip = slippageUsd;
   const fill = o.side === 'long' ? c.open + hs + slip : c.open - hs - slip;
   const equity = s.balance; // sem posição aberta: patrimônio = saldo
   const oz1 = cfg.instrument.contractOz;
-  const riskUsd = (equity * cfg.risk.riskPerTradePct) / 100;
+  if (!(equity > 0)) return cancel('insufficient_equity');
+  const riskUsd = (equity * Math.min(cfg.risk.riskPerTradePct, HARD_RISK_PER_TRADE_PCT)) / 100;
   const perLotRisk = (o.stopDist + hs + slip) * oz1; // perda por lote se o stop for atingido, com custos de saída
   const byRisk = riskUsd / perLotRisk;
   const byExposure = (equity * cfg.risk.maxExposurePct) / 100 / (fill * oz1);
@@ -125,7 +154,8 @@ function fillEntry(cfg: EngineConfig, s: SimState, c: Candle, o: Extract<Pending
   if (lots < cfg.instrument.minLot - 1e-12 && cfg.risk.minLotMaxRiskPct !== undefined) {
     // Política opcional e explícita: opera o lote mínimo se o risco REAL dele couber no teto configurado (e a exposição/margem permitirem).
     const realRiskPct = ((cfg.instrument.minLot * perLotRisk) / equity) * 100;
-    if (realRiskPct <= cfg.risk.minLotMaxRiskPct && cfg.instrument.minLot <= Math.min(byExposure, byMargin) + 1e-12) {
+    const maxMinLotRiskPct = Math.min(cfg.risk.minLotMaxRiskPct, HARD_RISK_PER_TRADE_PCT);
+    if (realRiskPct <= maxMinLotRiskPct && cfg.instrument.minLot <= Math.min(byExposure, byMargin) + 1e-12) {
       lots = cfg.instrument.minLot;
       events.push({ type: 'risk', ts: c.ts, kind: 'min_lot_risk_override', detail: { realRiskPct, configuredRiskPct: cfg.risk.riskPerTradePct, capMaxPct: cfg.risk.minLotMaxRiskPct } });
     }
@@ -166,6 +196,9 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
   const s: SimState = structuredClone(prev);
   const st = cfg.strategy;
   const hs = cfg.costs.spreadUsd / 2;
+  const slippageMultiplier = Number.isFinite(opts.slippageMultiplier) && (opts.slippageMultiplier ?? 1) >= 1
+    ? opts.slippageMultiplier ?? 1 : 1;
+  const slippageUsd = cfg.costs.slippageUsd * slippageMultiplier;
   const m = minuteOfDay(c.ts);
   const closeM = hm(st.closeAt);
   const day = dayKey(c.ts);
@@ -193,7 +226,7 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
   // 1) encerramento por horário (ou posição carregada de outro dia): a mercado no open
   if (s.position && (m >= closeM || dayKey(s.position.entryTs) !== day)) {
     const reason = m >= closeM ? 'time_close' : 'time_close_late';
-    closeTrade(cfg, s, c.ts, c.open, reason, true, false, events);
+    closeTrade(cfg, s, c.ts, c.open, reason, true, false, events, slippageUsd);
     s.pending = null;
   }
   if (s.pending?.kind === 'entry' && m >= closeM) {
@@ -207,14 +240,14 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
   s.pending = null;
   if (pend?.kind === 'exit' && s.position) {
     events.push({ type: 'order', ts: c.ts, kind: 'exit', side: null, status: 'filled', reason: pend.reason, signalTs: pend.signalTs, price: c.open });
-    closeTrade(cfg, s, c.ts, c.open, pend.reason, true, false, events);
+    closeTrade(cfg, s, c.ts, c.open, pend.reason, true, false, events, slippageUsd);
   } else if (pend?.kind === 'entry') {
     if (s.position) {
       events.push({ type: 'order', ts: c.ts, kind: 'entry', side: pend.side, status: 'cancelled', reason: 'position_open', signalTs: pend.signalTs });
     } else if (!opts.entriesAllowed) {
       events.push({ type: 'order', ts: c.ts, kind: 'entry', side: pend.side, status: 'cancelled', reason: opts.suppressReason ?? 'entries_blocked', signalTs: pend.signalTs });
     } else {
-      fillEntry(cfg, s, c, pend, events);
+      fillEntry(cfg, s, c, pend, events, slippageUsd);
     }
   }
 
@@ -232,10 +265,10 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
     if (stopHit) {
       const series = p.side === 'long' ? Math.min(p.stop + hs, c.open) : Math.max(p.stop - hs, c.open);
       if (tgtHit) events.push({ type: 'anomaly', ts: c.ts, kind: 'sl_tp_same_candle', detail: { rule: 'stop_first', tradeId: p.tradeId } });
-      closeTrade(cfg, s, c.ts, series, 'stop_loss', true, tgtHit, events);
+      closeTrade(cfg, s, c.ts, series, 'stop_loss', true, tgtHit, events, slippageUsd);
     } else if (tgtHit) {
       const series = p.side === 'long' ? Math.max(p.target + hs, c.open) : Math.min(p.target - hs, c.open);
-      closeTrade(cfg, s, c.ts, series, 'take_profit', false, false, events);
+      closeTrade(cfg, s, c.ts, series, 'take_profit', false, false, events, slippageUsd);
     }
   }
 
@@ -261,7 +294,7 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
 
   // 6) risco: limite diário de perda (patrimônio marcado a mercado no fechamento)
   const equity = markEquity(cfg, s, c.close);
-  if (!s.haltedToday && s.dayStartEquity > 0 && ((s.dayStartEquity - equity) / s.dayStartEquity) * 100 >= cfg.risk.maxDailyLossPct) {
+  if (cfg.risk.maxDailyLossPct !== undefined && !s.haltedToday && s.dayStartEquity > 0 && ((s.dayStartEquity - equity) / s.dayStartEquity) * 100 >= cfg.risk.maxDailyLossPct) {
     s.haltedToday = true;
     events.push({ type: 'risk', ts: c.ts, kind: 'daily_loss_halt', detail: { dayStartEquity: s.dayStartEquity, equity } });
     const pn = s.pending as PendingOrder | null; // (TS estreita para null; o valor pode ter sido criado acima)
@@ -278,29 +311,50 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
   // 7) sinal (apenas se estiver tudo em ordem)
   const ready = indReady(s.ind);
   const inWindow = m >= re && m < hm(st.entryEnd);
+  const quantEligible = inWindow && ready && s.range.valid && s.range.hi !== null && s.range.lo !== null;
+  if (s.rearmWait && quantEligible && c.close <= s.range.hi! && c.close >= s.range.lo!) s.rearmWait = false;
+  let quantSide: Side | null = null;
+  let quantDecision: ReturnType<typeof numericCandleScore> | null = null;
+  if (quantEligible) {
+    if (st.allowLong && c.close > s.range.hi! + st.breakoutBufferUsd && c.close > s.ind.ema!) quantSide = 'long';
+    else if (st.allowShort && c.close < s.range.lo! - st.breakoutBufferUsd && c.close < s.ind.ema!) quantSide = 'short';
+    const boundary = quantSide === 'long' ? s.range.hi! : quantSide === 'short' ? s.range.lo! : 0;
+    quantDecision = numericCandleScore(c, quantSide, boundary, s.ind.atr!);
+    if (opts.numericAnalysis) events.push({
+      type: 'quant_signal', ts: c.ts, signalCode: quantDecision.signalCode, pattern: quantDecision.pattern,
+      score: quantDecision.score, bodyRatio: quantDecision.bodyRatio, closeLocation: quantDecision.closeLocation,
+      impulseAtr: quantDecision.impulseAtr, reason: quantDecision.reason,
+    });
+  }
   if (inWindow && !s.signalDone && !s.position && !s.pending && !s.haltedToday && ready && s.range.valid && s.range.hi !== null && s.range.lo !== null) {
     const ema = s.ind.ema!, atr = s.ind.atr!;
-    const buf = st.breakoutBufferUsd;
-    if (s.rearmWait) {
-      // só rearma quando o preço voltar a fechar dentro da faixa; sem isso o mesmo rompimento geraria sinais repetidos
-      if (c.close <= s.range.hi && c.close >= s.range.lo) s.rearmWait = false;
-    }
     let side: Side | null = null;
-    if (s.rearmWait) side = null;
-    else if (st.allowLong && c.close > s.range.hi + buf && c.close > ema) side = 'long';
-    else if (st.allowShort && c.close < s.range.lo - buf && c.close < ema) side = 'short';
+    const aiActive = opts.aiMode === 'active' || opts.aiTrade?.mode === 'active';
+    const aiArmed = opts.aiArmed ?? false;
+    const numeric = quantDecision && quantDecision.signalCode !== 0 ? {
+      signalCode: quantDecision.signalCode, pattern: quantDecision.pattern, score: quantDecision.score,
+      bodyRatio: quantDecision.bodyRatio, closeLocation: quantDecision.closeLocation, impulseAtr: quantDecision.impulseAtr,
+    } : undefined;
+    if (opts.aiMode === 'shadow' || (opts.aiMode === 'active' && !aiArmed)) side = null;
+    else if (opts.aiMode === 'active' && aiArmed) side = s.rearmWait ? null : quantSide && numeric ? quantSide : null;
+    else if (s.rearmWait) side = null;
+    else if (st.allowLong && c.close > s.range.hi + st.breakoutBufferUsd && c.close > ema) side = 'long';
+    else if (st.allowShort && c.close < s.range.lo - st.breakoutBufferUsd && c.close < ema) side = 'short';
     if (side) {
       s.signalDone = true;
       const height = s.range.hi - s.range.lo;
       const stopDist = Math.min(Math.max(height, st.stopAtrMin * atr), st.stopAtrMax * atr);
-      const base = { type: 'signal' as const, ts: c.ts, side, price: c.close, stopDist, targetDist: stopDist * st.rr, ema, atr, rangeHi: s.range.hi, rangeLo: s.range.lo };
+      const ai = aiActive && opts.aiTrade?.side ? {
+        pattern: opts.aiTrade.pattern, reason: opts.aiTrade.reason, confidence: opts.aiTrade.confidence,
+      } : undefined;
+      const base = { type: 'signal' as const, ts: c.ts, side, price: c.close, stopDist, targetDist: stopDist * st.rr, ema, atr, rangeHi: s.range.hi, rangeLo: s.range.lo, ...(ai ? { ai } : {}), ...(numeric ? { numeric } : {}) };
       const f = st.filters ?? {};
       const costOz = cfg.costs.spreadUsd + 2 * cfg.costs.slippageUsd + (2 * cfg.costs.commissionPerLotUsd) / cfg.instrument.contractOz;
       const costR = stopDist > 0 ? costOz / stopDist : Infinity;
       let blocked: string | null = null;
       let shadow: string | undefined;
       if (!opts.entriesAllowed) blocked = opts.suppressReason ?? 'entries_blocked';
-      else if (s.entriesToday >= cfg.risk.maxEntriesPerDay) blocked = 'max_entries';
+      else if (s.entriesToday >= Math.min(cfg.risk.maxEntriesPerDay, HARD_MAX_ENTRIES_PER_DAY)) blocked = 'max_entries';
       else if ((f.minRangeVsMedian ?? 0) > 0) {
         // histórico ANTERIOR ao dia atual (a faixa de hoje já foi anexada ao fechar; exclui-se o último)
         const n = f.rangeHistoryDays ?? 20;
@@ -310,6 +364,7 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
       }
       if (!blocked && (f.maxCostR ?? 0) > 0 && costR > f.maxCostR!) blocked = 'cost_gate';
       if (!blocked && opts.blackout) blocked = 'news_blackout';
+      if (!blocked && aiActive && opts.aiTrade?.side && opts.aiTrade.side !== side) blocked = 'ai_direction_conflict';
       if (!blocked && opts.aiVeto?.veto) {
         if (opts.aiVeto.mode === 'active') blocked = 'ai_veto';
         else shadow = `ai_would_veto: ${opts.aiVeto.reason}`;
@@ -317,7 +372,7 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
       if (blocked) {
         events.push({ ...base, status: 'suppressed', reason: blocked, costR: r6(costR) });
       } else {
-        const reason = side === 'long' ? 'range_break_up' : 'range_break_down';
+        const reason = aiArmed ? 'numeric_candle_pattern' : side === 'long' ? 'range_break_up' : 'range_break_down';
         events.push({ ...base, status: 'acted', reason, costR: r6(costR), ...(shadow ? { shadow } : {}) });
         s.pending = { kind: 'entry', side, signalTs: c.ts, stopDist, targetDist: stopDist * st.rr, reason, atr, rangeHi: s.range.hi, rangeLo: s.range.lo };
         events.push({ type: 'order', ts: c.ts, kind: 'entry', side, status: 'created', reason, signalTs: c.ts });

@@ -1,4 +1,4 @@
-import type { EngineConfig } from './types';
+import { HARD_MAX_ENTRIES_PER_DAY, HARD_RISK_PER_TRADE_PCT, type EngineConfig } from './types';
 import { hm } from './time';
 
 /**
@@ -27,8 +27,7 @@ export function defaultConfig(versionId = 1): EngineConfig {
     risk: {
       initialCapital: 10000,
       riskPerTradePct: 0.5,
-      maxDailyLossPct: 2,
-      maxEntriesPerDay: 2,
+      maxEntriesPerDay: HARD_MAX_ENTRIES_PER_DAY,
       maxExposurePct: 100,
       leverage: 20,
     },
@@ -66,10 +65,10 @@ export function validateConfig(cfg: EngineConfig): string[] {
   }
   num('minRangeCandles', s.minRangeCandles, 1, 1440);
   num('initialCapital', r.initialCapital, 1, 1e9);
-  num('riskPerTradePct', r.riskPerTradePct, 0.001, 10);
-  if (r.minLotMaxRiskPct !== undefined) num('minLotMaxRiskPct', r.minLotMaxRiskPct, 0.001, 10);
-  num('maxDailyLossPct', r.maxDailyLossPct, 0.01, 100);
-  num('maxEntriesPerDay', r.maxEntriesPerDay, 1, 50);
+  num('riskPerTradePct', r.riskPerTradePct, 0.001, HARD_RISK_PER_TRADE_PCT);
+  if (r.minLotMaxRiskPct !== undefined) num('minLotMaxRiskPct', r.minLotMaxRiskPct, 0.001, HARD_RISK_PER_TRADE_PCT);
+  if (r.maxDailyLossPct !== undefined) num('maxDailyLossPct', r.maxDailyLossPct, 0.01, 100);
+  num('maxEntriesPerDay', r.maxEntriesPerDay, 1, HARD_MAX_ENTRIES_PER_DAY);
   num('maxExposurePct', r.maxExposurePct, 1, 10000);
   num('leverage', r.leverage, 1, 1000);
   num('contractOz', cfg.instrument.contractOz, 0.0001, 1e6);

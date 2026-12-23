@@ -8,7 +8,7 @@ type Field = [path: string, label: string, kind?: 'text'];
 const FIELDS: Field[] = [
   ['strategy.rangeStart', 'Início da faixa (UTC)', 'text'], ['strategy.rangeEnd', 'Fim da faixa (UTC)', 'text'], ['strategy.entryEnd', 'Fim das entradas (UTC)', 'text'], ['strategy.closeAt', 'Encerramento (UTC)', 'text'],
   ['strategy.emaPeriod', 'EMA (períodos)'], ['strategy.atrPeriod', 'ATR (períodos)'], ['strategy.stopAtrMin', 'Stop mín. (× ATR)'], ['strategy.stopAtrMax', 'Stop máx. (× ATR)'], ['strategy.rr', 'Risco:retorno (R)'], ['strategy.breakoutBufferUsd', 'Folga do rompimento (US$)'],
-  ['risk.riskPerTradePct', 'Risco por operação (%)'], ['risk.maxDailyLossPct', 'Perda diária máx. (%)'], ['risk.maxEntriesPerDay', 'Entradas por dia'], ['risk.maxExposurePct', 'Exposição nominal máx. (%)'], ['risk.leverage', 'Alavancagem simulada'],
+  ['risk.riskPerTradePct', 'Risco por operação (%)'], ['risk.maxEntriesPerDay', 'Entradas por dia'], ['risk.maxExposurePct', 'Exposição nominal máx. (%)'], ['risk.leverage', 'Alavancagem simulada'],
   ['strategy.filters.minRangeVsMedian', 'Filtro: faixa ≥ N × mediana (0=off)'], ['strategy.filters.maxCostR', 'Filtro: custo máx. em R (0=off)'],
   ['costs.spreadUsd', 'Spread estimado (US$/oz)'], ['costs.slippageUsd', 'Slippage estimado (US$/oz)'], ['costs.commissionPerLotUsd', 'Comissão (US$/lote)'], ['costs.financingPerLotNightUsd', 'Financiamento (US$/lote/noite)'],
 ];
@@ -98,11 +98,11 @@ function Admin({ active, onChanged, onLogout }: { active: J; onChanged: () => vo
         <div className="flex flex-wrap gap-2">
           <Btn kind="gold" onClick={() => void run('Ligar simulação', '/api/admin/simulator/enable')}>Ligar simulação</Btn>
           <Btn onClick={() => void run('Desligar simulação', '/api/admin/simulator/disable')}>Desligar</Btn>
-          <Btn onClick={() => void run('Pausar novas entradas', '/api/admin/simulator/pause')}>Pausar novas entradas</Btn>
+          <Btn kind="danger" onClick={() => void run('Pausa imediata (desarma a IA)', '/api/admin/simulator/pause')}>Pausa imediata</Btn>
           <Btn onClick={() => void run('Retomar entradas', '/api/admin/simulator/resume')}>Retomar entradas</Btn>
           <Btn kind="danger" onClick={() => { const v = prompt('Isto abre uma nova época e zera o capital virtual (histórico antigo é mantido). Digite RESET para confirmar.'); if (v === 'RESET') void run('Reiniciar simulação', '/api/admin/simulator/reset', { confirm: 'RESET' }); }}>Reiniciar capital</Btn>
         </div>
-        <p className="mt-2 text-xs text-muted">Ligar só funciona depois que a validação da fonte passar. Pausar bloqueia novas entradas; posições abertas continuam sendo geridas.</p>
+        <p className="mt-2 text-xs text-muted">Ligar só funciona depois que a validação da fonte passar. A pausa imediata desarma a IA e bloqueia novas entradas; posições abertas continuam sendo geridas. Retomar não rearma a IA.</p>
       </Card>
 
       <Card title="Nova versão dos parâmetros">
@@ -151,7 +151,7 @@ export default function Settings() {
                 <div className="flex justify-between border-b border-edge/40 py-1"><span className="text-muted">Capital virtual inicial</span><b className="num">US$ {num(st.data.simulator.initialCapital, 0)}</b></div>
                 <div className="flex justify-between border-b border-edge/40 py-1"><span className="text-muted">Contrato (oz/lote)</span><b className="num">{st.data.active.instrument.contractOz}</b></div>
               </div>
-              <p className="mt-2 text-xs text-muted">Simulador: {st.data.simulator.enabled ? 'ligado' : 'desligado'}{st.data.simulator.paused ? ' · entradas pausadas' : ''} · época {st.data.simulator.epoch} · créditos da fonte hoje: {st.data.limits.creditsToday}/{st.data.limits.dailyCreditBudget}</p>
+              <p className="mt-2 text-xs text-muted">Simulador: {st.data.simulator.enabled ? 'ligado' : 'desligado'}{st.data.simulator.paused ? ' · entradas pausadas' : ''} · IA: {st.data.simulator.aiArmed ? 'armada' : 'desarmada'} · época {st.data.simulator.epoch} · créditos da fonte hoje: {st.data.limits.creditsToday}/{st.data.limits.dailyCreditBudget}</p>
             </Card>
             <Card title="Versões da estratégia">
               <Table head={['Versão', 'Vale a partir de', 'Criada em', 'Por', 'Nota']} rows={st.data.versions.map((v: J) => [`v${v.version}`, dt(v.effectiveFromTime), dt(v.createdAt), v.createdBy ?? 'sistema', v.note ?? ''])} />

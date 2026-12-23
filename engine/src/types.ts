@@ -1,4 +1,6 @@
 export type Side = 'long' | 'short';
+export const HARD_RISK_PER_TRADE_PCT = 0.5;
+export const HARD_MAX_ENTRIES_PER_DAY = 50;
 
 /** Candle M1 FECHADO. ts = início do minuto em segundos UTC. */
 export interface Candle {
@@ -57,7 +59,8 @@ export interface StrategyFilters {
 export interface RiskParams {
   initialCapital: number;
   riskPerTradePct: number;
-  maxDailyLossPct: number;
+  /** Omit to disable the daily-loss halt. The quantitative AI uses no daily halt. */
+  maxDailyLossPct?: number;
   maxEntriesPerDay: number;
   maxExposurePct: number; // nocional máximo / patrimônio
   leverage: number; // margem simulada = nocional / alavancagem
@@ -168,7 +171,8 @@ export interface ClosedTrade {
 }
 
 export type EngineEvent =
-  | { type: 'signal'; ts: number; side: Side; status: 'acted' | 'suppressed'; reason: string; shadow?: string; costR?: number; price: number; stopDist: number; targetDist: number; ema: number; atr: number; rangeHi: number; rangeLo: number }
+  | { type: 'signal'; ts: number; side: Side; status: 'acted' | 'suppressed'; reason: string; shadow?: string; costR?: number; ai?: { pattern: string; reason: string; confidence: number }; numeric?: { signalCode: -1 | 1; pattern: string; score: number; bodyRatio: number; closeLocation: number; impulseAtr: number }; price: number; stopDist: number; targetDist: number; ema: number; atr: number; rangeHi: number; rangeLo: number }
+  | { type: 'quant_signal'; ts: number; signalCode: -1 | 0 | 1; pattern: string; score: number; bodyRatio: number; closeLocation: number; impulseAtr: number; reason: string }
   | { type: 'order'; ts: number; kind: 'entry' | 'exit'; side: Side | null; status: 'created' | 'filled' | 'cancelled'; reason: string; signalTs: number; price?: number; lots?: number }
   | { type: 'trade_open'; ts: number; position: Position }
   | { type: 'trade_close'; ts: number; trade: ClosedTrade }
@@ -184,6 +188,12 @@ export interface StepOptions {
   blackout?: boolean;
   /** Veto da IA. 'active' bloqueia a entrada; 'shadow' só registra o que teria feito (campo shadow no sinal). */
   aiVeto?: { veto: boolean; mode: 'shadow' | 'active'; reason: string };
+  /** Direção sugerida pela IA; em modo active substitui o gatilho mecânico, não os controles de risco. */
+  aiTrade?: { mode: 'shadow' | 'active'; side: Side | null; pattern: string; reason: string; confidence: number };
+  aiMode?: 'off' | 'shadow' | 'active';
+  aiArmed?: boolean;
+  numericAnalysis?: boolean;
+  slippageMultiplier?: number;
 }
 
 export interface StepOutput {

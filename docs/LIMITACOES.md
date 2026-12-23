@@ -47,7 +47,7 @@ Leia isto antes de interpretar qualquer número do painel.
 - O parâmetro opcional `risk.minLotMaxRiskPct` permite operar o lote mínimo quando o risco real couber nesse teto. Vem desligado. Se ligar, o risco por operação passa a ser maior que o configurado, e isso é registrado como `min_lot_risk_override`.
 - Use `npm run robustness -w engine` para ver quantas entradas seriam recusadas e por qual limite.
 
-## Mais de um sinal por dia (rearme, v3.2)
-- `strategy.rearm` (desligado por padrão) permite novo sinal depois que uma operação fecha, mas só após o preço voltar a fechar dentro da faixa e romper de novo. O total diário continua limitado por `risk.maxEntriesPerDay` e pelo limite de perda diária.
+## Rearme e limites da IA
+- A regra quantitativa ativa pode rearmar depois que uma operação fecha, mas só após o preço voltar a fechar dentro da faixa e romper de novo. Há um teto fixo de 50 entradas/dia e risco máximo de 0,5% por operação.
 - As operações extras compartilham o dia e a faixa da primeira: não são amostras independentes e pagam mais custos. Não há evidência acadêmica de que o rearme melhore o resultado.
-- Ligar o rearme ao vivo é trocar de estratégia: reinicie a contagem (reset) e registre a variante. Antes disso, compare no relatório de robustez (seção 5).
+- Instalações novas começam em shadow; a regra ativa exige confirmação e armamento separados. A pausa imediata desarma a IA. Não há pausa automática por perda diária, drawdown ou sequência de perdas.

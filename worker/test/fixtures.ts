@@ -48,5 +48,5 @@ export function makeEnv(over: Partial<Env> = {}): { env: Env; d1: FakeD1 } {
 /** Liga o simulador direto no banco (equivale a validar a fonte + enable). */
 export function enableSim(d1: FakeD1, now: number) {
   d1.exec(`UPDATE data_sources SET status='ok', validated_at=${now} WHERE id='twelvedata'`);
-  d1.exec(`UPDATE simulator_state SET enabled=1 WHERE id='live'`);
+  d1.exec(`UPDATE simulator_state SET enabled=1, ai_mode='active', ai_armed=1 WHERE id='live'`);
 }

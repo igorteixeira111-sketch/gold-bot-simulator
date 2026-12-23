@@ -1,11 +1,9 @@
-// IA como ANALISTA (nunca opera) + calendário de notícias. Tudo aqui é observação/estatística;
-// nenhuma ordem real ou demo é enviada a qualquer corretora.
+// Camada externa de análise/veto e calendário; sinais numéricos M1 são calculados no motor.
 import type { Env } from './env';
 import { all, first, type DB } from './store';
 
 export const AI_MODES = ['off', 'shadow', 'active'] as const;
 export type AiMode = (typeof AI_MODES)[number];
-export const MIN_EVALUATED_FOR_ACTIVE = 100;
 export const AI_VALIDITY_SEC = 1800;      // uma análise vale 30 min
 export const BLACKOUT_BEFORE_SEC = 900;   // 15 min antes
 export const BLACKOUT_AFTER_SEC = 1800;   // 30 min depois
@@ -20,13 +18,15 @@ const NEWS_RISKS = ['none', 'low', 'high'];
 
 export interface AnalysisInput {
   asOfTs: number; model: string; promptVersion: string; regime: string; riskLevel: string; bias: string;
-  confidence: number; newsRisk: string; veto: boolean; summary: string; inputHash: string | null;
+  confidence: number; newsRisk: string; veto: boolean; timingDecision: 'now' | 'wait'; timingReason: string;
+  tradeDecision: 'long' | 'short' | 'none'; tradePattern: string; tradeReason: string;
+  summary: string; inputHash: string | null;
 }
 
 /** Validação estrita: só campos conhecidos, enums fechados, limites de tamanho. */
 export function validateAnalysis(body: Record<string, unknown>, now: number): { ok: true; value: AnalysisInput } | { ok: false; errors: string[] } {
   const errors: string[] = [];
-  const allowed = new Set(['as_of_ts', 'model', 'prompt_version', 'regime', 'risk_level', 'bias', 'confidence', 'news_risk', 'veto', 'summary', 'input_hash']);
+  const allowed = new Set(['as_of_ts', 'model', 'prompt_version', 'regime', 'risk_level', 'bias', 'confidence', 'news_risk', 'veto', 'timing_decision', 'timing_reason', 'trade_decision', 'trade_pattern', 'trade_reason', 'summary', 'input_hash']);
   for (const k of Object.keys(body)) if (!allowed.has(k)) errors.push(`campo desconhecido: ${k}`);
   const asOf = body.as_of_ts;
   if (typeof asOf !== 'number' || !Number.isInteger(asOf) || asOf > now + 60 || asOf < now - 3600) errors.push('as_of_ts deve ser inteiro (epoch s) dentro da última hora');
@@ -46,11 +46,31 @@ export function validateAnalysis(body: Record<string, unknown>, now: number): { 
   const conf = body.confidence;
   if (typeof conf !== 'number' || !(conf >= 0 && conf <= 1)) errors.push('confidence deve estar entre 0 e 1');
   if (typeof body.veto !== 'boolean') errors.push('veto deve ser booleano');
+  const timingDecision = body.timing_decision === undefined
+    ? ((body.veto === true ? 'wait' : 'now') as 'now' | 'wait')
+    : body.timing_decision;
+  if (timingDecision !== 'now' && timingDecision !== 'wait') errors.push('timing_decision deve ser now ou wait');
+  if (body.timing_decision !== undefined && body.veto !== (timingDecision === 'wait')) errors.push('veto deve corresponder a timing_decision');
+  const timingReason = body.timing_reason === undefined
+    ? (typeof body.summary === 'string' ? body.summary : '')
+    : str('timing_reason', 300);
+  if (!timingReason.trim()) errors.push('timing_reason inválido');
   const summary = str('summary', 400);
+  const tradeDecision = body.trade_decision === undefined ? 'none' : en('trade_decision', ['long', 'short', 'none']);
+  const tradePattern = body.trade_pattern === undefined ? 'não informado' : str('trade_pattern', 80);
+  const tradeReason = body.trade_reason === undefined ? summary : str('trade_reason', 300);
+  if (!tradePattern.trim()) errors.push('trade_pattern inválido');
+  if (!tradeReason.trim()) errors.push('trade_reason inválido');
+  if (tradeDecision !== 'none' && typeof conf === 'number' && conf >= 0 && conf < 0.65) errors.push('sinais direcionais exigem confiança mínima de 0,65');
+  if (tradeDecision !== 'none' && (timingDecision !== 'now' || body.veto === true || riskLevel === 'high')) errors.push('sinal direcional incompatível com veto, espera ou risco alto');
   let inputHash: string | null = null;
   if (body.input_hash !== undefined) { const h = str('input_hash', 64, /^[a-f0-9]{16,64}$/); inputHash = h || null; }
   if (errors.length) return { ok: false, errors };
-  return { ok: true, value: { asOfTs: asOf as number, model, promptVersion, regime, riskLevel, bias, confidence: conf as number, newsRisk, veto: body.veto as boolean, summary, inputHash } };
+  return { ok: true, value: {
+    asOfTs: asOf as number, model, promptVersion, regime, riskLevel, bias, confidence: conf as number, newsRisk,
+    veto: body.veto as boolean, timingDecision: timingDecision as 'now' | 'wait', timingReason, summary, inputHash,
+    tradeDecision: tradeDecision as AnalysisInput['tradeDecision'], tradePattern, tradeReason,
+  } };
 }
 
 export async function getAiMode(db: DB): Promise<AiMode> {
@@ -60,9 +80,9 @@ export async function getAiMode(db: DB): Promise<AiMode> {
 
 // ------------------------------------------------------------ notícias
 
-export interface NewsEvent { id: number; type: string; title: string; ts_utc: number; tier: string; weight: number; actual: number | null; consensus: number | null; prior: number | null }
+export interface NewsEvent { id: number; type: string; title: string; ts_utc: number; tier: string; weight: number; source: string; actual: number | null; consensus: number | null; prior: number | null }
 
-export interface EventInput { type: string; title: string; tsUtc: number; tier: string; weight: number; actual: number | null; consensus: number | null; prior: number | null }
+export interface EventInput { type: string; title: string; tsUtc: number; tier: string; weight: number; source: 'manual' | 'BLS' | 'FOMC'; actual: number | null; consensus: number | null; prior: number | null }
 
 export function validateEvents(list: unknown, parse: (s: string | null) => number | null): { ok: true; events: EventInput[] } | { ok: false; errors: string[] } {
   const errors: string[] = [];
@@ -72,7 +92,7 @@ export function validateEvents(list: unknown, parse: (s: string | null) => numbe
     const p = `events[${i}]`;
     if (!e || typeof e !== 'object') { errors.push(`${p} inválido`); return; }
     const o = e as Record<string, unknown>;
-    for (const k of Object.keys(o)) if (!['type', 'title', 'ts_utc', 'tier', 'weight', 'actual', 'consensus', 'prior'].includes(k)) errors.push(`${p}: campo desconhecido ${k}`);
+    for (const k of Object.keys(o)) if (!['type', 'title', 'ts_utc', 'tier', 'weight', 'source', 'actual', 'consensus', 'prior'].includes(k)) errors.push(`${p}: campo desconhecido ${k}`);
     const type = typeof o.type === 'string' && /^[A-Za-z0-9_.-]{2,40}$/.test(o.type) ? o.type : (errors.push(`${p}.type inválido`), '');
     const title = typeof o.title === 'string' && o.title.length >= 2 && o.title.length <= 120 ? o.title : (errors.push(`${p}.title inválido`), '');
     const ts = typeof o.ts_utc === 'number' ? o.ts_utc : typeof o.ts_utc === 'string' ? parse(o.ts_utc) : null;
@@ -80,22 +100,24 @@ export function validateEvents(list: unknown, parse: (s: string | null) => numbe
     const tier = typeof o.tier === 'string' && 'ABCD'.includes(o.tier) && o.tier.length === 1 ? o.tier : (errors.push(`${p}.tier deve ser A, B, C ou D`), 'C');
     let weight = TIER_WEIGHT[tier];
     if (o.weight !== undefined) { if (typeof o.weight === 'number' && o.weight >= 0 && o.weight <= 1) weight = o.weight; else errors.push(`${p}.weight deve estar entre 0 e 1`); }
+    const source = o.source === undefined ? 'manual' : o.source;
+    if (source !== 'manual' && source !== 'BLS' && source !== 'FOMC') errors.push(`${p}.source deve ser manual, BLS ou FOMC`);
     const num = (k: string): number | null => {
       const v = o[k];
       if (v === undefined || v === null) return null;
       if (typeof v === 'number' && Number.isFinite(v)) return v;
       errors.push(`${p}.${k} deve ser número`); return null;
     };
-    out.push({ type, title, tsUtc: ts ?? 0, tier, weight, actual: num('actual'), consensus: num('consensus'), prior: num('prior') });
+    out.push({ type, title, tsUtc: ts ?? 0, tier, weight, source: source as EventInput['source'], actual: num('actual'), consensus: num('consensus'), prior: num('prior') });
   });
   return errors.length ? { ok: false, errors } : { ok: true, events: out };
 }
 
 export async function upsertEvents(db: DB, events: EventInput[], now: number): Promise<void> {
   await db.batch(events.map((e) => db.prepare(
-    `INSERT INTO news_events (type, title, ts_utc, tier, weight, source, actual, consensus, prior, created_at) VALUES (?,?,?,?,?,'manual',?,?,?,?)
-     ON CONFLICT(type, ts_utc) DO UPDATE SET title = excluded.title, tier = excluded.tier, weight = excluded.weight, actual = excluded.actual, consensus = excluded.consensus, prior = excluded.prior`)
-    .bind(e.type, e.title, e.tsUtc, e.tier, e.weight, e.actual, e.consensus, e.prior, now)));
+    `INSERT INTO news_events (type, title, ts_utc, tier, weight, source, actual, consensus, prior, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(type, ts_utc) DO UPDATE SET title = excluded.title, tier = excluded.tier, weight = excluded.weight, source = excluded.source, actual = excluded.actual, consensus = excluded.consensus, prior = excluded.prior`)
+    .bind(e.type, e.title, e.tsUtc, e.tier, e.weight, e.source, e.actual, e.consensus, e.prior, now)));
 }
 
 /** Eventos relevantes (peso >= 0,5) que podem afetar o intervalo [from, to]. */
@@ -107,18 +129,47 @@ export async function blackoutEvents(db: DB, from: number, to: number): Promise<
 export const inBlackout = (events: number[], signalTime: number): boolean =>
   events.some((e) => signalTime >= e - BLACKOUT_BEFORE_SEC && signalTime <= e + BLACKOUT_AFTER_SEC);
 
-export interface StoredAnalysis { as_of_ts: number; veto: number; summary: string; regime: string; risk_level: string }
+export interface StoredAnalysis {
+  as_of_ts: number; created_at?: number; veto: number; summary: string; timing_reason?: string;
+  regime: string; risk_level: string; confidence?: number; trade_decision?: string; trade_pattern?: string; trade_reason?: string;
+}
 export async function recentAnalyses(db: DB, instrument: string, from: number, to: number): Promise<StoredAnalysis[]> {
-  return all<StoredAnalysis>(db, `SELECT as_of_ts, veto, summary, regime, risk_level FROM ai_analyses WHERE instrument_id = ? AND as_of_ts >= ? AND as_of_ts <= ? ORDER BY as_of_ts`,
+  return all<StoredAnalysis>(db, `SELECT as_of_ts, created_at, veto, summary, CASE WHEN timing_decision = 'unavailable' THEN summary ELSE timing_reason END AS timing_reason, regime, risk_level, confidence, trade_decision, trade_pattern, trade_reason FROM ai_analyses WHERE instrument_id = ? AND as_of_ts >= ? AND as_of_ts <= ? ORDER BY as_of_ts`,
     instrument, from - AI_VALIDITY_SEC, to);
+}
+function analysisAt(analyses: StoredAnalysis[], signalTime: number): StoredAnalysis | undefined {
+  let best: StoredAnalysis | undefined;
+  for (const a of analyses) {
+    const availableAt = a.created_at ?? a.as_of_ts;
+    if (a.as_of_ts <= signalTime && availableAt <= signalTime && signalTime - a.as_of_ts <= AI_VALIDITY_SEC) best = a;
+  }
+  return best;
 }
 /** Ponto-no-tempo: só usa análises já existentes no momento do sinal e ainda válidas. */
 export function vetoFor(analyses: StoredAnalysis[], signalTime: number, mode: AiMode): { veto: boolean; mode: 'shadow' | 'active'; reason: string } | undefined {
   if (mode === 'off') return undefined;
-  let best: StoredAnalysis | undefined;
-  for (const a of analyses) if (a.as_of_ts <= signalTime && signalTime - a.as_of_ts <= AI_VALIDITY_SEC) best = a;
-  if (!best) return undefined;
-  return { veto: best.veto === 1, mode, reason: best.summary.slice(0, 120) };
+  const best = analysisAt(analyses, signalTime);
+  if (!best) {
+    return undefined;
+  }
+  const riskVeto = mode === 'active' && best.risk_level === 'high';
+  const reason = best.veto === 1 ? best.timing_reason ?? best.summary : riskVeto ? 'risco alto informado pela IA' : best.timing_reason ?? best.summary;
+  return { veto: best.veto === 1 || riskVeto, mode, reason: reason.slice(0, 120) };
+}
+export function tradeSignalFor(
+  analyses: StoredAnalysis[], signalTime: number, mode: AiMode,
+): { mode: 'shadow' | 'active'; side: 'long' | 'short' | null; pattern: string; reason: string; confidence: number } | undefined {
+  if (mode === 'off') return undefined;
+  const best = analysisAt(analyses, signalTime);
+  if (!best) return mode === 'active'
+    ? { mode, side: null, pattern: 'indisponível', reason: 'análise ausente ou vencida', confidence: 0 }
+    : undefined;
+  const decision = best.trade_decision;
+  return {
+    mode, side: decision === 'long' || decision === 'short' ? decision : null,
+    pattern: best.trade_pattern ?? 'não informado', reason: best.trade_reason ?? best.summary,
+    confidence: best.confidence ?? 0,
+  };
 }
 
 // ------------------------------------------------------------ contexto, avaliação, estudo
@@ -131,7 +182,7 @@ export async function buildContext(env: Env, now: number): Promise<Record<string
   const inst = env.SYMBOL ?? 'XAU/USD';
   const rows = await all<{ ts: number; open: number; high: number; low: number; close: number }>(
     db, `SELECT ts, open, high, low, close FROM (SELECT ts, open, high, low, close FROM candles WHERE instrument_id = ? ORDER BY ts DESC LIMIT 300) ORDER BY ts`, inst);
-  const events = await all<NewsEvent>(db, `SELECT id, type, title, ts_utc, tier, weight, actual, consensus, prior FROM news_events WHERE ts_utc BETWEEN ? AND ? ORDER BY ts_utc`, now - 7200, now + 86400);
+  const events = await all<NewsEvent>(db, `SELECT id, type, title, ts_utc, tier, weight, source, actual, consensus, prior FROM news_events WHERE ts_utc BETWEEN ? AND ? ORDER BY ts_utc`, now - 7200, now + 86400);
   const mode = await getAiMode(db);
   if (rows.length < 30) return { instrument: inst, as_of_ts: now, ready: false, reason: 'candles insuficientes', events, ai_mode: mode };
   const last = rows[rows.length - 1];
@@ -156,14 +207,14 @@ export async function buildContext(env: Env, now: number): Promise<Record<string
     ready: true, instrument: inst, as_of_ts: last.ts + 60, last_close: r2(last.close), candle_age_sec: now - (last.ts + 60),
     m5_bars: bars, atr_m5_14: r2(atr), ema50_m1: r2(ema),
     day_high: r2(Math.max(...today.map((c) => c.high))), day_low: r2(Math.min(...today.map((c) => c.low))),
-    events: events.map((e) => ({ type: e.type, title: e.title, ts_utc: e.ts_utc, tier: e.tier, weight: e.weight, minutes_from_now: Math.round((e.ts_utc - now) / 60) })),
+    events: events.map((e) => ({ type: e.type, title: e.title, ts_utc: e.ts_utc, tier: e.tier, weight: e.weight, source: e.source, minutes_from_now: Math.round((e.ts_utc - now) / 60) })),
     simulator: { enabled: !!live?.enabled, paused: !!live?.paused }, ai_mode: mode,
     note: 'Dados reais armazenados, sem preenchimento. Sem bid/ask nem volume.',
   };
 }
 
 export async function latestAnalysis(db: DB, instrument: string): Promise<Record<string, unknown> | null> {
-  return first(db, `SELECT id, as_of_ts, created_at, model, prompt_version, ai_mode, regime, risk_level, bias, confidence, news_risk, veto, summary FROM ai_analyses WHERE instrument_id = ? ORDER BY as_of_ts DESC LIMIT 1`, instrument);
+  return first(db, `SELECT id, as_of_ts, created_at, model, prompt_version, ai_mode, regime, risk_level, bias, confidence, news_risk, veto, timing_decision, timing_reason, trade_decision, trade_pattern, trade_reason, summary FROM ai_analyses WHERE instrument_id = ? ORDER BY as_of_ts DESC LIMIT 1`, instrument);
 }
 
 /** Avaliação FORWARD (só análises já gravadas, contra o que realmente aconteceu depois). Nada de backtest com LLM (vazamento). */
@@ -171,14 +222,19 @@ export async function evaluation(db: DB, instrument: string): Promise<Record<str
   const lastC = await first<{ ts: number }>(db, 'SELECT MAX(ts) AS ts FROM candles WHERE instrument_id = ?', instrument);
   const latest = lastC?.ts ?? 0;
   const total = (await first<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM ai_analyses WHERE instrument_id = ?', instrument))?.n ?? 0;
-  const rows = await all<{ id: number; bias: string; risk_level: string; veto: number; c0: number | null; c60: number | null; range60: number | null; n: number }>(db,
-    `SELECT a.id, a.bias, a.risk_level, a.veto,
+  const rows = await all<{ id: number; bias: string; risk_level: string; veto: number; timing_decision: string; prompt_version: string; c0: number | null; c60: number | null; range60: number | null; n: number }>(db,
+    `SELECT a.id, a.bias, a.risk_level, a.veto, a.timing_decision, a.prompt_version,
       (SELECT close FROM candles WHERE instrument_id = a.instrument_id AND ts < a.as_of_ts ORDER BY ts DESC LIMIT 1) AS c0,
       (SELECT close FROM candles WHERE instrument_id = a.instrument_id AND ts < a.as_of_ts + 3600 ORDER BY ts DESC LIMIT 1) AS c60,
       (SELECT MAX(high) - MIN(low) FROM candles WHERE instrument_id = a.instrument_id AND ts >= a.as_of_ts AND ts < a.as_of_ts + 3600) AS range60,
       (SELECT COUNT(*) FROM candles WHERE instrument_id = a.instrument_id AND ts >= a.as_of_ts AND ts < a.as_of_ts + 3600) AS n
      FROM ai_analyses a WHERE a.instrument_id = ? AND a.as_of_ts + 3600 <= ? ORDER BY a.as_of_ts DESC LIMIT 400`, instrument, latest);
   const ok = rows.filter((r) => r.c0 !== null && r.c60 !== null && r.n >= 50);
+  const timingRows = ok.filter((r) => r.prompt_version === 'v2' && (r.timing_decision === 'now' || r.timing_decision === 'wait'));
+  const timingSummary = (decision: 'now' | 'wait') => {
+    const selected = timingRows.filter((r) => r.timing_decision === decision && r.range60 !== null);
+    return { evaluated: selected.length, avgNext60mRangeUsd: selected.length ? r2(selected.reduce((sum, r) => sum + r.range60!, 0) / selected.length) : null };
+  };
   let dirN = 0, dirHit = 0, ups = 0;
   const risk: Record<string, { n: number; sum: number }> = { low: { n: 0, sum: 0 }, medium: { n: 0, sum: 0 }, high: { n: 0, sum: 0 } };
   for (const r of ok) {
@@ -193,11 +249,12 @@ export async function evaluation(db: DB, instrument: string): Promise<Record<str
      LEFT JOIN trades t ON t.mode = s.mode AND t.run_id = s.run_id AND t.instrument_id = s.instrument_id AND t.side = s.side AND t.entry_ts = s.candle_ts + 60
      WHERE s.shadow IS NOT NULL AND s.mode = 'live'`);
   return {
-    totalAnalyses: total, evaluated: ok.length, minEvaluatedForActive: MIN_EVALUATED_FOR_ACTIVE,
+    totalAnalyses: total, evaluated: ok.length, timingEvaluated: timingRows.length,
+    timingOutcomes: { now: timingSummary('now'), wait: timingSummary('wait') },
     direction: { calls: dirN, hits: dirHit, hitRate: dirN ? dirHit / dirN : null, baselineUpShare: ok.length ? ups / ok.length : null, neutralBandUsd: NEUTRAL_BAND_USD },
     riskVsRealizedRange60: Object.fromEntries(Object.entries(risk).map(([k, v]) => [k, { n: v.n, avgRangeUsd: v.n ? r2(v.sum / v.n) : null }])),
     shadowVetoes: { signals: shadow[0]?.n ?? 0, tradesThatWouldBeBlocked: shadow[0]?.trades ?? 0, pnlOfThoseTrades: shadow[0]?.pnl ?? null },
-    note: 'Avaliação somente forward (análises gravadas ao vivo). Amostra pequena não prova nada; o acerto direcional deve ser comparado ao baseline.',
+    note: 'Avaliação somente forward. A amplitude seguinte é descritiva, não prova que esperar foi melhor nem indica um horário futuro ótimo. Amostra pequena não prova nada.',
   };
 }
 

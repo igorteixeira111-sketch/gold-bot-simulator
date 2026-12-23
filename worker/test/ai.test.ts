@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { handleRequest, type Deps } from '../src/api';
 import { _resetRateLimits } from '../src/auth';
-import { inBlackout, validateAnalysis, vetoFor } from '../src/ai';
+import { inBlackout, tradeSignalFor, validateAnalysis, vetoFor } from '../src/ai';
 import { runCycle } from '../src/ingest';
 import { ensureInit } from '../src/store';
 import { D0, FakeProvider, breakoutDay, enableSim, makeEnv } from './fixtures';
@@ -32,7 +32,8 @@ async function admin(s: ReturnType<typeof setup>) {
 }
 const goodAnalysis = (over: Record<string, unknown> = {}) => ({
   as_of_ts: NOW - 30, model: 'openai/gpt-4o-mini', prompt_version: 'v1', regime: 'range', risk_level: 'medium', bias: 'neutral',
-  confidence: 0.4, news_risk: 'none', veto: false, summary: 'teste sintético', ...over,
+  confidence: 0.4, news_risk: 'none', timing_decision: 'now', timing_reason: 'Sem evento próximo (teste sintético).', veto: false,
+  trade_decision: 'none', trade_pattern: 'none', trade_reason: 'Sem padrão claro.', summary: 'teste sintético', ...over,
 });
 
 async function liveDay(env: any, p: FakeProvider, from: number, to: number) {
@@ -51,6 +52,13 @@ describe('validação das análises da IA', () => {
     expect(validateAnalysis(goodAnalysis({ as_of_ts: NOW + 9999 }), NOW).ok).toBe(false);
     expect(validateAnalysis(goodAnalysis({ summary: 'x'.repeat(401) }), NOW).ok).toBe(false);
     expect(validateAnalysis(goodAnalysis({ veto: 'sim' }), NOW).ok).toBe(false);
+    expect(validateAnalysis(goodAnalysis({ timing_decision: 'later' }), NOW).ok).toBe(false);
+    expect(validateAnalysis(goodAnalysis({ timing_decision: 'wait', veto: false }), NOW).ok).toBe(false);
+    expect(validateAnalysis(goodAnalysis({ trade_decision: 'buy' }), NOW).ok).toBe(false);
+    expect(validateAnalysis(goodAnalysis({ trade_decision: 'long' }), NOW).ok).toBe(false);
+    expect(validateAnalysis(goodAnalysis({ trade_decision: 'long', confidence: 0.8 }), NOW).ok).toBe(true);
+    expect(validateAnalysis(goodAnalysis({ trade_decision: 'short', confidence: 0.8, risk_level: 'high' }), NOW).ok).toBe(false);
+    expect(validateAnalysis(goodAnalysis({ timing_reason: 'x'.repeat(301) }), NOW).ok).toBe(false);
   });
 });
 
@@ -62,12 +70,23 @@ describe('janela de notícias e veto ponto-no-tempo', () => {
     expect(inBlackout(ev, 1000000 + 1800)).toBe(true);
     expect(inBlackout(ev, 1000000 + 1801)).toBe(false);
   });
-  it('veto só usa análise já existente e ainda válida (30 min); off ignora', () => {
-    const a = [{ as_of_ts: 1000, veto: 1, summary: 's', regime: 'range', risk_level: 'high' }];
-    expect(vetoFor(a, 999, 'active')).toBeUndefined();            // análise ainda não existia
-    expect(vetoFor(a, 1000 + 1801, 'active')).toBeUndefined();    // vencida
+  it('veto só usa análise já existente e ainda válida (30 min); sem IA remota a análise numérica continua livre', () => {
+    const a = [{ as_of_ts: 1000, veto: 1, summary: 's', timing_reason: 'aguardar evento', regime: 'range', risk_level: 'high' }];
+    expect(vetoFor(a, 999, 'active')).toBeUndefined();             // sem análise externa: não impede o sinal quantitativo
+    expect(vetoFor(a, 1000 + 1801, 'active')).toBeUndefined();     // análise vencida
     expect(vetoFor(a, 1500, 'active')?.veto).toBe(true);
+    expect(vetoFor(a, 1500, 'active')?.reason).toBe('aguardar evento');
     expect(vetoFor(a, 1500, 'off')).toBeUndefined();
+    expect(vetoFor([], 1500, 'shadow')).toBeUndefined();
+  });
+  it('sinal direcional só fica disponível depois da gravação da análise', () => {
+    const analyses = [{
+      as_of_ts: 1000, created_at: 1100, veto: 0, summary: 's', regime: 'trend_up', risk_level: 'medium',
+      confidence: 0.8, trade_decision: 'long', trade_pattern: 'engolfo de alta', trade_reason: 'Fechamento acima da máxima anterior.',
+    }];
+    expect(tradeSignalFor(analyses, 1099, 'active')?.side).toBeNull();
+    expect(tradeSignalFor(analyses, 1100, 'active')).toMatchObject({ side: 'long', pattern: 'engolfo de alta', confidence: 0.8 });
+    expect(tradeSignalFor(analyses, 1100 + 1801, 'active')?.side).toBeNull();
   });
 });
 
@@ -101,9 +120,10 @@ describe('API de IA e notícias', () => {
     const j = (await (await s.call('GET', '/api/ai/latest')).json()) as any;
     expect(j.mode).toBe('shadow');
     expect(j.latest.bias).toBe('neutral');
+    expect(j.latest.timing_decision).toBe('now');
   });
 
-  it('modo ativo exige confirmação e 100 análises avaliadas; off/shadow livres', async () => {
+  it('modo ativo exige confirmação, mas não exige período de teste; off/shadow livres', async () => {
     const s = setup();
     const tk = await admin(s);
     expect((await s.call('POST', '/api/admin/ai/mode', { token: tk, body: { mode: 'off' } })).status).toBe(200);
@@ -111,7 +131,34 @@ describe('API de IA e notícias', () => {
     expect((await s.call('POST', '/api/admin/ai/mode', { token: tk, body: { mode: 'turbo' } })).status).toBe(400);
     expect((await s.call('POST', '/api/admin/ai/mode', { token: tk, body: { mode: 'active' } })).status).toBe(400);
     const r = await s.call('POST', '/api/admin/ai/mode', { token: tk, body: { mode: 'active', confirm: 'ACTIVATE_AI' } });
-    expect(r.status).toBe(409); // sem análises avaliadas
+    expect(r.status).toBe(200);
+    expect((await (await s.call('GET', '/api/ai/latest')).json() as any).mode).toBe('active');
+  });
+
+  it('modo shadow por padrão; active não arma até confirmação separada', async () => {
+    const s = setup();
+    const tk = await admin(s);
+    const initial = (await (await s.call('GET', '/api/settings')).json()) as any;
+    expect(initial.simulator).toMatchObject({ aiMode: 'shadow', aiArmed: false });
+    expect((await s.call('POST', '/api/admin/ai/arm', { token: tk, body: { confirm: 'ARM_AI' } })).status).toBe(409);
+    expect((await s.call('POST', '/api/admin/ai/mode', { token: tk, body: { mode: 'active', confirm: 'ACTIVATE_AI' } })).status).toBe(200);
+    expect((await (await s.call('GET', '/api/settings')).json() as any).simulator.aiArmed).toBe(false);
+    expect((await s.call('POST', '/api/admin/ai/arm', { token: tk, body: {} })).status).toBe(400);
+    expect((await s.call('POST', '/api/admin/ai/arm', { token: tk, body: { confirm: 'ARM_AI' } })).status).toBe(200);
+    expect((await (await s.call('GET', '/api/settings')).json() as any).simulator.aiArmed).toBe(true);
+    expect((await s.call('POST', '/api/admin/ai/disarm', { token: tk, body: {} })).status).toBe(200);
+    expect((await (await s.call('GET', '/api/settings')).json() as any).simulator.aiArmed).toBe(false);
+  });
+
+  it('pausa imediata desarma; retomar não rearma automaticamente', async () => {
+    const s = setup();
+    const tk = await admin(s);
+    await s.call('POST', '/api/admin/ai/mode', { token: tk, body: { mode: 'active', confirm: 'ACTIVATE_AI' } });
+    await s.call('POST', '/api/admin/ai/arm', { token: tk, body: { confirm: 'ARM_AI' } });
+    await s.call('POST', '/api/admin/simulator/pause', { token: tk });
+    expect((await (await s.call('GET', '/api/settings')).json() as any).simulator).toMatchObject({ paused: true, aiArmed: false });
+    await s.call('POST', '/api/admin/simulator/resume', { token: tk });
+    expect((await (await s.call('GET', '/api/settings')).json() as any).simulator).toMatchObject({ paused: false, aiArmed: false });
   });
 
   it('importa eventos, valida entrada e lista; estudo de eventos não inventa dados sem candles', async () => {
@@ -119,12 +166,13 @@ describe('API de IA e notícias', () => {
     const tk = await admin(s);
     const bad = await s.call('POST', '/api/admin/events', { token: tk, body: { events: [{ type: 'FOMC', title: 'x', ts_utc: 'lixo', tier: 'Z' }] } });
     expect(bad.status).toBe(400);
-    const ok = await s.call('POST', '/api/admin/events', { token: tk, body: { events: [{ type: 'NFP', title: 'Payroll (TESTE)', ts_utc: new Date((NOW + 3600) * 1000).toISOString(), tier: 'A' }] } });
+    const ok = await s.call('POST', '/api/admin/events', { token: tk, body: { events: [{ type: 'NFP', title: 'Payroll (TESTE)', ts_utc: new Date((NOW + 3600) * 1000).toISOString(), tier: 'A', source: 'BLS' }] } });
     expect(ok.status).toBe(201);
-    await s.call('POST', '/api/admin/events', { token: tk, body: { events: [{ type: 'NFP', title: 'Payroll (TESTE) v2', ts_utc: NOW + 3600, tier: 'A' }] } }); // upsert, sem duplicar
+    await s.call('POST', '/api/admin/events', { token: tk, body: { events: [{ type: 'NFP', title: 'Payroll (TESTE) v2', ts_utc: NOW + 3600, tier: 'A', source: 'BLS' }] } }); // upsert, sem duplicar
     const list = (await (await s.call('GET', '/api/events')).json()) as any;
     expect(list.events).toHaveLength(1);
     expect(list.events[0].weight).toBe(1);
+    expect(list.events[0].source).toBe('BLS');
     const st = (await (await s.call('GET', '/api/events/study')).json()) as any;
     expect(st.eventsUsed).toBe(0);
     const ctx = (await (await s.call('GET', '/api/ai/context')).json()) as any;
@@ -142,6 +190,7 @@ describe('API de IA e notícias', () => {
     expect(ctx.ready).toBe(true);
     expect(ctx.m5_bars.length).toBeGreaterThan(10);
     expect(ctx.m5_bars.length).toBeLessThanOrEqual(36);
+    expect(ctx.events[0].source).toBe('manual');
     expect(JSON.stringify(ctx)).not.toMatch(/token|apikey/i);
     const st = (await (await s.call('GET', '/api/events/study')).json()) as any;
     expect(st.eventsUsed).toBe(1);
@@ -174,11 +223,12 @@ describe('integração no ciclo', () => {
   };
   const bigNews = (s: ReturnType<typeof setup>) => s.d1.exec(`INSERT INTO news_events (type,title,ts_utc,tier,weight,created_at) VALUES ('NFP','NFP (TESTE)',${T(9, 20)},'A',1,0)`);
   const vetoAll = (s: ReturnType<typeof setup>) => {
+    s.d1.exec(`UPDATE simulator_state SET ai_mode='shadow', ai_armed=0`);
     for (let m = 5 * 60; m < 22 * 60; m += 5)
       s.d1.exec(`INSERT INTO ai_analyses (instrument_id,as_of_ts,created_at,model,prompt_version,ai_mode,regime,risk_level,bias,confidence,news_risk,veto,summary,raw) VALUES ('XAU/USD',${D0 + m * 60},0,'t','v1','shadow','range','high','neutral',0.5,'none',1,'veto sintético','{}')`);
   };
 
-  it('controle: sem notícia e sem IA, o dia opera', async () => {
+  it('controle: IA ativa e armada opera virtualmente', async () => {
     const r = await run(() => {});
     expect(r.trades).toBeGreaterThan(0);
   });
@@ -187,19 +237,59 @@ describe('integração no ciclo', () => {
     expect(r.trades).toBe(0);
     expect(r.sigs.some((x) => x.reason === 'news_blackout')).toBe(true);
   });
-  it('IA em shadow: não muda resultado, mas registra o que teria vetado', async () => {
+  it('IA em shadow: registra operações hipotéticas sem abrir posições na conta principal', async () => {
     const r = await run(vetoAll);
-    expect(r.trades).toBeGreaterThan(0);
-    expect(r.sigs.some((x) => x.shadow?.startsWith('ai_would_veto'))).toBe(true);
+    expect(r.trades).toBe(0);
+    expect(r.s.d1.scalar(`SELECT COUNT(*) FROM ai_shadow_signals WHERE signal_code != 0`)).toBeGreaterThan(0);
+    expect(r.s.d1.scalar(`SELECT COUNT(*) FROM ai_shadow_trades`)).toBeGreaterThan(0);
+    expect(r.s.d1.scalar(`SELECT COUNT(*) FROM signals WHERE mode='live'`)).toBe(0);
+    const summary = (await (await r.s.call('GET', '/api/ai/shadow')).json()) as any;
+    expect(summary).toMatchObject({ trades: r.s.d1.scalar(`SELECT COUNT(*) FROM ai_shadow_trades`) });
   });
   it('IA ativa: veto bloqueia a entrada (ai_veto)', async () => {
-    const r = await run((s) => { vetoAll(s); s.d1.exec(`UPDATE simulator_state SET ai_mode='active'`); });
+    const r = await run((s) => { vetoAll(s); s.d1.exec(`UPDATE simulator_state SET ai_mode='active', ai_armed=1`); });
     expect(r.trades).toBe(0);
     expect(r.sigs.some((x) => x.reason === 'ai_veto')).toBe(true);
   });
+  it('modo ativo: sinal quantitativo M1 cria ordem virtual mesmo sem chamada remota', async () => {
+    const r = await run((s) => s.d1.exec(`UPDATE simulator_state SET ai_mode='active'`));
+    expect(r.trades).toBeGreaterThan(0);
+    expect(r.sigs.some((x) => x.reason === 'numeric_candle_pattern')).toBe(true);
+    const orders = r.s.d1.rows<{ side: string; status: string }>(`SELECT side, status FROM virtual_orders WHERE mode='live'`);
+    expect(orders.some((x) => x.side === 'long' && x.status === 'filled')).toBe(true);
+    const latest = (await (await r.s.call('GET', '/api/ai/latest')).json()) as any;
+    expect(latest.numericSignal.details.signalCode).toBe(1);
+  });
+  it('modo ativo: rompimento quantitativo de baixa cria ordem virtual short', async () => {
+    const r = await run((s) => {
+      s.p.series = breakoutDay().map((c) => ({
+        ...c, open: 8000 - c.open, high: 8000 - c.low, low: 8000 - c.high, close: 8000 - c.close,
+      }));
+      s.d1.exec(`UPDATE simulator_state SET ai_mode='active'`);
+    });
+    const orders = r.s.d1.rows<{ side: string; status: string }>(`SELECT side, status FROM virtual_orders WHERE mode='live'`);
+    expect(orders.some((x) => x.side === 'short' && x.status === 'filled')).toBe(true);
+  });
+  it('IA ativa: direção da análise remota concordante fica auditada no sinal quantitativo', async () => {
+    const r = await run((s) => {
+      const asOf = T(9, 10);
+      s.d1.exec(`UPDATE simulator_state SET ai_mode='active'`);
+      s.d1.exec(`INSERT INTO ai_analyses
+        (instrument_id,as_of_ts,created_at,model,prompt_version,ai_mode,regime,risk_level,bias,confidence,news_risk,veto,
+         timing_decision,timing_reason,trade_decision,trade_pattern,trade_reason,summary,raw)
+        VALUES ('XAU/USD',${asOf},${asOf},'t','v3','active','trend_up','medium','up',0.8,'none',0,
+         'now','Sem veto.','long','engolfo de alta','Fechamento confirmou pressão compradora.','Sinal sintético de compra.','{}')`);
+    });
+    expect(r.trades).toBeGreaterThan(0);
+    expect(r.sigs.some((x) => x.reason === 'numeric_candle_pattern')).toBe(true);
+    const orders = r.s.d1.rows<{ side: string; status: string }>(`SELECT side, status FROM virtual_orders WHERE mode='live'`);
+    expect(orders.some((x) => x.side === 'long' && x.status === 'filled')).toBe(true);
+    const details = r.s.d1.rows<{ details: string }>(`SELECT details FROM signals WHERE mode='live' AND reason='numeric_candle_pattern'`);
+    expect(JSON.parse(details[0].details)).toMatchObject({ signalSource: 'quantitative_m1', signalCode: 1, aiPattern: 'engolfo de alta', aiConfidence: 0.8 });
+  });
   it('IA off: ignora análises', async () => {
     const r = await run((s) => { vetoAll(s); s.d1.exec(`UPDATE simulator_state SET ai_mode='off'`); });
-    expect(r.trades).toBeGreaterThan(0);
+    expect(r.trades).toBe(0);
     expect(r.sigs.every((x) => !x.shadow)).toBe(true);
   });
 });
