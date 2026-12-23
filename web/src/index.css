@@ -12,7 +12,17 @@
   --color-muted: #8b9bc7;
 }
 html, body, #root { min-height: 100%; }
-body { background: radial-gradient(1200px 600px at 80% -10%, #12255a55, transparent), var(--color-ink); color: #f4f6ff; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body {
+  background:
+    radial-gradient(900px 420px at 75% -10%, #16378c55, transparent),
+    linear-gradient(180deg, #080d20 0%, var(--color-ink) 55%, #050814 100%);
+  color: #f4f6ff;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+section { background-image: linear-gradient(145deg, rgba(20, 35, 78, .42), rgba(8, 14, 35, .30)); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #080d20; }
+::-webkit-scrollbar-thumb { background: #263766; border-radius: 999px; }
 .num { font-variant-numeric: tabular-nums; }
 select, input, textarea { background: var(--color-navy); border: 1px solid var(--color-edge); border-radius: .5rem; padding: .4rem .6rem; color: #fff; }
 button { cursor: pointer; }

@@ -200,10 +200,28 @@ async function chart(env: Env, u: URL, now: number): Promise<Response> {
   const live = await loadLive(db);
   const trades = candles.length ? await all<TradeRow>(db, `${TRADE_SELECT} WHERE t.mode = 'live' AND t.run_id = ? AND t.exit_ts >= ? AND t.entry_ts <= ? ORDER BY t.entry_ts`, live?.epoch ?? 1, firstTs, lastTs) : [];
   const signals = candles.length ? await all(db, `SELECT candle_ts AS ts, side, status, reason, price FROM signals WHERE mode = 'live' AND run_id = ? AND candle_ts >= ? AND candle_ts <= ? ORDER BY candle_ts`, live?.epoch ?? 1, firstTs, lastTs) : [];
+  const orders = candles.length ? await all(db, `SELECT signal_ts, kind, side, status, reason, filled_ts, fill_price, lots FROM virtual_orders
+    WHERE mode = 'live' AND run_id = ? AND signal_ts >= ? AND signal_ts <= ? ORDER BY signal_ts DESC LIMIT 20`, live?.epoch ?? 1, firstTs, lastTs) : [];
   const gaps = candles.length ? await all(db, `SELECT from_ts, to_ts, missing_candles, kind FROM data_gaps WHERE instrument_id = ? AND to_ts >= ? AND from_ts <= ? ORDER BY from_ts`, symbol, firstTs, lastTs) : [];
+  const position = live?.state.position ? {
+    tradeId: live.state.position.tradeId,
+    side: live.state.position.side,
+    lots: live.state.position.lots,
+    entryTs: live.state.position.entryTs,
+    entryPrice: live.state.position.entryFill,
+    stop: live.state.position.stop,
+    target: live.state.position.target,
+  } : null;
   return json({
-    symbol, params: { emaPeriod: cfg.strategy.emaPeriod, rangeStart: cfg.strategy.rangeStart, rangeEnd: cfg.strategy.rangeEnd },
-    candles, ema: emaOut, ranges: [...ranges.values()].filter((x) => x.count > 0), trades: trades.map(mapTrade), signals, gaps,
+    symbol, params: {
+      emaPeriod: cfg.strategy.emaPeriod,
+      rangeStart: cfg.strategy.rangeStart,
+      rangeEnd: cfg.strategy.rangeEnd,
+      breakoutBufferUsd: cfg.strategy.breakoutBufferUsd,
+      rr: cfg.strategy.rr,
+    },
+    candles, ema: emaOut, ranges: [...ranges.values()].filter((x) => x.count > 0),
+    trades: trades.map(mapTrade), signals, orders, position, gaps,
     note: 'Todos os candles vêm da fonte configurada; buracos aparecem em "gaps" e nunca são preenchidos.',
   });
 }

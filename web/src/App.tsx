@@ -23,7 +23,10 @@ export default function App() {
     <div className="mx-auto max-w-7xl px-3 pb-10 sm:px-6">
       <header className="sticky top-0 z-10 -mx-3 mb-4 border-b border-edge bg-ink/90 px-3 py-3 backdrop-blur sm:-mx-6 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2"><span className="grid h-8 w-8 place-items-center rounded-lg bg-gold text-lg font-black text-ink">Au</span><div><div className="font-semibold leading-tight">Gold Bot Simulator</div><div className="text-[11px] leading-tight text-muted">XAU/USD · simulação com dados reais · sem ordens reais</div></div></div>
+          <div className="flex items-center gap-3">
+            <span className="relative grid h-10 w-10 place-items-center rounded-xl border border-gold/30 bg-gold/10 text-xl font-black text-gold">Au<span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border-2 border-ink bg-up" /></span>
+            <div><div className="text-base font-bold leading-tight tracking-tight">Gold Bot <span className="text-gold">Simulator</span></div><div className="text-[10px] uppercase leading-tight tracking-[0.16em] text-muted">XAU/USD · Live virtual terminal</div></div>
+          </div>
           <nav className="flex flex-wrap gap-1">
             {ROUTES.map(([k, l]) => <a key={k} href={`#/${k}`} className={`rounded-lg px-3 py-1.5 text-sm ${route === k || (k === 'dashboard' && !ROUTES.some((r) => r[0] === route)) ? 'bg-gold/15 text-gold' : 'text-muted hover:text-white'}`}>{l}</a>)}
           </nav>
