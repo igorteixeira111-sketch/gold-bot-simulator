@@ -1,11 +1,17 @@
 import { useState } from 'react';
 import { csvUrl, type J } from '../api';
+import { TradeAudit } from '../components/TradeAudit';
 import { Async, Btn, Card, LineChart, Stat, Table, useApi } from '../components/ui';
-import { num, pct, tone, usd } from '../fmt';
+import { dt, num, pct, tone, usd } from '../fmt';
+
+const TRADE_PAGE_SIZE = 50;
 
 export default function Reports() {
   const [period, setPeriod] = useState('daily');
+  const [tradeOffset, setTradeOffset] = useState(0);
   const st = useApi<J>(`/api/reports?period=${period}`);
+  const tradeRows = useApi<J>(`/api/trades?limit=${TRADE_PAGE_SIZE}&offset=${tradeOffset}`);
+  const tradeCount = tradeRows.data?.trades?.length ?? 0;
   return (
     <div className="space-y-4">
       <Card title="Relatórios" right={<div className="flex flex-wrap gap-2">
@@ -35,6 +41,26 @@ export default function Reports() {
             </div>
           )}
         </Async>
+      </Card>
+      <Card title="Relatório individual por operação" right={<a href={csvUrl('/api/trades?format=csv&locale=pt-BR')}><Btn>CSV das operações</Btn></a>}>
+        <Async state={tradeRows}>
+          {tradeRows.data && <Table empty="Nenhuma operação encerrada para detalhar." head={['ID', 'Entrada', 'Saída', 'Direção', 'Resultado líquido', 'R', 'Avaliação']}
+            rows={tradeRows.data.trades.map((t: J) => [
+              <span className="font-mono text-xs">{t.id.slice(0, 14)}</span>,
+              dt(t.entryTime),
+              dt(t.exitTime),
+              t.side === 'long' ? 'Compra' : 'Venda',
+              <b className={tone(t.pnlNet)}>{usd(t.pnlNet)}</b>,
+              <span className={tone(t.rMultiple)}>{num(t.rMultiple, 2)}</span>,
+              <TradeAudit trade={t} />,
+            ])} />}
+        </Async>
+        <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted">
+          <Btn disabled={tradeOffset === 0} onClick={() => setTradeOffset(Math.max(0, tradeOffset - TRADE_PAGE_SIZE))}>Mais recentes</Btn>
+          <span>Página {Math.floor(tradeOffset / TRADE_PAGE_SIZE) + 1} · ordenadas da mais recente</span>
+          <Btn disabled={tradeCount < TRADE_PAGE_SIZE} onClick={() => setTradeOffset(tradeOffset + TRADE_PAGE_SIZE)}>Mais antigas</Btn>
+        </div>
+        <p className="mt-2 text-xs text-muted">R = resultado líquido dividido pelo risco inicial. Os custos são estimados; abra “Avaliação” para ver os critérios registrados na entrada.</p>
       </Card>
     </div>
   );
