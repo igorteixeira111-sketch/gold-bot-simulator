@@ -8,6 +8,8 @@
 // - Mantém autenticação por GitHub Secrets.
 
 import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
 
 const API_URL = (process.env.API_URL ?? '').replace(/\/+$/, '');
 const ANALYST_TOKEN = process.env.ANALYST_TOKEN ?? '';
@@ -22,14 +24,6 @@ const MODELS_URL =
 // ============================================================
 // CONFIGURAÇÃO
 // ============================================================
-
-if (!API_URL || !ANALYST_TOKEN || !GH_TOKEN) {
-  console.error(
-    'Faltam API_URL, ANALYST_TOKEN ou GITHUB_TOKEN.'
-  );
-
-  process.exit(1);
-}
 
 // ============================================================
 // INSTRUÇÕES DA INTELIGÊNCIA ARTIFICIAL
@@ -144,6 +138,40 @@ async function readJsonResponse(response, source) {
   }
 }
 
+export function parseModelsResponse(text) {
+  const raw = String(text ?? '').trim();
+  if (!raw) return null;
+
+  const candidates = [raw];
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced?.[1]) candidates.push(fenced[1].trim());
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      const envelopeContent = parsed?.choices?.[0]?.message?.content;
+      if (typeof envelopeContent === 'string') return envelopeContent;
+      if (parsed && typeof parsed === 'object') return candidate;
+    } catch {
+      // Continua procurando um objeto JSON completo no texto.
+    }
+
+    for (let start = candidate.indexOf('{'); start >= 0; start = candidate.indexOf('{', start + 1)) {
+      for (let end = candidate.lastIndexOf('}'); end > start; end = candidate.lastIndexOf('}', end - 1)) {
+        try {
+          const parsed = JSON.parse(candidate.slice(start, end + 1));
+          const envelopeContent = parsed?.choices?.[0]?.message?.content;
+          if (typeof envelopeContent === 'string') return envelopeContent;
+          if (parsed && typeof parsed === 'object' && !parsed.choices) return candidate.slice(start, end + 1);
+        } catch {
+          // O próximo delimitador pode formar um objeto JSON válido.
+        }
+      }
+    }
+  }
+  return null;
+}
+
 // ============================================================
 // VALIDAÇÃO DA ANÁLISE
 // ============================================================
@@ -223,6 +251,12 @@ function validateAnalysis(analysis) {
 // ============================================================
 
 async function main() {
+  if (!API_URL || !ANALYST_TOKEN || !GH_TOKEN) {
+    throw new Error(
+      'Faltam API_URL, ANALYST_TOKEN ou GITHUB_TOKEN.'
+    );
+  }
+
   console.log('Iniciando análise do XAU/USD.');
 
   // ----------------------------------------------------------
@@ -351,13 +385,8 @@ async function main() {
   // 3. VALIDAR RESPOSTA DO SERVIÇO
   // ----------------------------------------------------------
 
-  const responseData = await readJsonResponse(
-    res,
-    'GitHub Models'
-  );
-
-  const content =
-    responseData?.choices?.[0]?.message?.content;
+  const modelText = await res.text();
+  const content = parseModelsResponse(modelText);
 
   if (
     typeof content !== 'string' ||
@@ -494,13 +523,15 @@ async function main() {
 // TRATAMENTO GLOBAL DE ERROS
 // ============================================================
 
-main().catch((error) => {
-  console.error(
-    'Falha na análise:',
-    error instanceof Error
-      ? error.message
-      : 'Erro desconhecido'
-  );
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    console.error(
+      'Falha na análise:',
+      error instanceof Error
+        ? error.message
+        : 'Erro desconhecido'
+    );
 
-  process.exitCode = 1;
-});
+    process.exitCode = 1;
+  });
+}
