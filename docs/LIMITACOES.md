@@ -40,3 +40,14 @@ Leia isto antes de interpretar qualquer número do painel.
 - Calendário: BLS e Fed apenas; não inclui consenso nem valor divulgado. Eventos fora das regras não são importados.
 - A IA das notícias usa um modelo pequeno do Workers AI e não tem acesso ao número divulgado. Nenhuma evidência de lucro: avalie só pelos resultados ao vivo contra as duas regras mecânicas.
 - Nada disso foi testado contra o Cloudflare Workers AI nem contra o BLS reais no ambiente de desenvolvimento.
+
+## Capital pequeno, lote mínimo e teto de exposição (v3.1)
+- O lote mínimo é 0,01 (1 oz). A US$ 3.600 por onça, isso é cerca de US$ 3.600 de nocional: 720% de US$ 500.
+- O teto de exposição padrão é 100% do patrimônio. Com US$ 500, esse teto sozinho **impede qualquer operação**. Com US$ 10.000, ele limita a posição a cerca de 2 oz (0,02 lote), então o risco real por operação fica abaixo dos 0,5% configurados e o lucro em dólares dos backtests fica pequeno.
+- O parâmetro opcional `risk.minLotMaxRiskPct` permite operar o lote mínimo quando o risco real couber nesse teto. Vem desligado. Se ligar, o risco por operação passa a ser maior que o configurado, e isso é registrado como `min_lot_risk_override`.
+- Use `npm run robustness -w engine` para ver quantas entradas seriam recusadas e por qual limite.
+
+## Mais de um sinal por dia (rearme, v3.2)
+- `strategy.rearm` (desligado por padrão) permite novo sinal depois que uma operação fecha, mas só após o preço voltar a fechar dentro da faixa e romper de novo. O total diário continua limitado por `risk.maxEntriesPerDay` e pelo limite de perda diária.
+- As operações extras compartilham o dia e a faixa da primeira: não são amostras independentes e pagam mais custos. Não há evidência acadêmica de que o rearme melhore o resultado.
+- Ligar o rearme ao vivo é trocar de estratégia: reinicie a contagem (reset) e registre a variante. Antes disso, compare no relatório de robustez (seção 5).

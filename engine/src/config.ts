@@ -58,6 +58,7 @@ export function validateConfig(cfg: EngineConfig): string[] {
   if (s.stopAtrMin > s.stopAtrMax) e.push('stopAtrMin deve ser <= stopAtrMax');
   num('rr', s.rr, 0.1, 20);
   num('breakoutBufferUsd', s.breakoutBufferUsd, 0, 100);
+  if (s.rearm !== undefined && typeof s.rearm !== 'boolean') e.push('rearm deve ser verdadeiro ou falso');
   if (s.filters) {
     num('filters.minRangeVsMedian', s.filters.minRangeVsMedian ?? 0, 0, 10);
     num('filters.rangeHistoryDays', s.filters.rangeHistoryDays ?? 20, 10, 40);
@@ -66,6 +67,7 @@ export function validateConfig(cfg: EngineConfig): string[] {
   num('minRangeCandles', s.minRangeCandles, 1, 1440);
   num('initialCapital', r.initialCapital, 1, 1e9);
   num('riskPerTradePct', r.riskPerTradePct, 0.001, 10);
+  if (r.minLotMaxRiskPct !== undefined) num('minLotMaxRiskPct', r.minLotMaxRiskPct, 0.001, 10);
   num('maxDailyLossPct', r.maxDailyLossPct, 0.01, 100);
   num('maxEntriesPerDay', r.maxEntriesPerDay, 1, 50);
   num('maxExposurePct', r.maxExposurePct, 1, 10000);

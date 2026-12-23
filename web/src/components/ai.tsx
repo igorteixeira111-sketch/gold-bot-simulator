@@ -91,6 +91,29 @@ export function NewsAiCard() {
   );
 }
 
+
+const VERDICT: Record<string, string> = { aprovada: 'aprovada', reprovada: 'reprovada', em_andamento: 'em andamento' };
+
+/** Portas de decisão da simulação ao vivo: critérios fixados antes dos resultados. */
+export function GatesCard() {
+  const st = useApi<J>('/api/gates', 120000);
+  return (
+    <Card title="Portas de decisão (simulação ao vivo)">
+      <Async state={st}>
+        {st.data && (
+          <div className="space-y-3 text-sm">
+            <div>Veredito: <Badge kind={st.data.verdict === 'aprovada' ? 'ok' : st.data.verdict === 'reprovada' ? 'bad' : 'warn'}>{VERDICT[st.data.verdict] ?? st.data.verdict}</Badge> · operações: <b>{st.data.stats?.n ?? 0}</b> · R médio líquido: <b>{st.data.stats?.meanR == null ? '—' : num(st.data.stats.meanR, 2)}</b> · t: <b>{st.data.stats?.t == null ? '—' : num(st.data.stats.t, 2)}</b></div>
+            <Table head={['Critério', 'Situação', 'Detalhe']} empty="—"
+              rows={(st.data.gates ?? []).map((g: J) => [g.label, g.status, g.detail])} />
+            <div>Sharpe deflacionado: <b>{st.data.deflatedSharpe?.value == null ? 'amostra curta' : num(st.data.deflatedSharpe.value, 2)}</b> (pelo menos {st.data.deflatedSharpe?.trialsAtLeast} tentativa(s) conhecida(s)). Abaixo de 0,5 equivale a sorte.</div>
+            <Notice kind="info">{st.data.note}</Notice>
+          </div>
+        )}
+      </Async>
+    </Card>
+  );
+}
+
 const SAMPLE = '[{"type":"FOMC","title":"Decisão do FOMC","ts_utc":"2026-12-09T19:00:00Z","tier":"A"}]';
 
 /** Configurações: modo da IA, token do analista e importação do calendário. */

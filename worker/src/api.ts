@@ -1,5 +1,5 @@
 import {
-  byHour, byVolatility, byWeekday, drawdownCurve, groupByPeriod, hm, marketCalendar, newState, summarize, validateConfig, dayKey, dayStart,
+  byHour, byVolatility, byWeekday, deflatedSharpe, drawdownCurve, groupByPeriod, hm, liveGates, marketCalendar, meanStats, minMeanRForT, newState, summarize, validateConfig, dayKey, dayStart,
 } from '@gold/engine';
 import type { EngineConfig } from '@gold/engine';
 import type { CandleProvider } from './adapters/types';
@@ -251,6 +251,26 @@ async function reports(env: Env, u: URL): Promise<Response> {
   return json({
     mode: sc.mode, runId: sc.runId, period: kind, initialCapital: initial, summary: { ...summary, maxDrawdownPct: maxDd },
     periods, equity: downsample(eq, 1500), drawdown: downsample(dd, 1500),
+  });
+}
+
+/** Portas de decisão da simulação ao vivo (critérios fixados antes dos resultados). Leitura apenas; nada é alterado. */
+async function gatesEndpoint(env: Env): Promise<Response> {
+  const db = env.DB;
+  const live = await loadLive(db);
+  const rows = await all<{ pnl_net: number; risk_usd: number; cost_spread: number; cost_slippage: number }>(
+    db, `SELECT pnl_net, risk_usd, cost_spread, cost_slippage FROM trades WHERE mode = 'live' AND run_id = ? AND risk_usd > 0 ORDER BY exit_ts`, live?.epoch ?? 1);
+  const rs = rows.map((r) => r.pnl_net / r.risk_usd);
+  const rsDouble = rows.map((r) => (r.pnl_net - r.cost_spread - r.cost_slippage) / r.risk_usd); // soma de novo spread e deslizamento
+  const g = liveGates(rs, rsDouble);
+  const st = meanStats(rs);
+  const trials = (await all<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM backtest_runs'))[0]?.n ?? 0;
+  const d = deflatedSharpe(rs, Math.max(1, trials));
+  return json({
+    verdict: g.verdict, gates: g.gates,
+    stats: { n: st.n, meanR: st.mean, sdR: st.sd, t: st.t, winRatePct: st.winRatePct, minMeanRForT3: st.sd ? minMeanRForT(st.n, st.sd, 3) : null },
+    deflatedSharpe: { value: d.dsr, trialsAtLeast: d.trials, benchmarkSr: d.benchmarkSr },
+    note: 'Critérios fixados antes dos resultados: 100 operações ao vivo, R médio positivo com custo dobrado e t acima de 2. Sharpe deflacionado usa o número de backtests rodados como mínimo de tentativas; conte também variantes testadas à mão.',
   });
 }
 
@@ -554,6 +574,7 @@ export async function handleRequest(req: Request, env: Env, deps: Deps): Promise
         case '/api/ai/context': res = json(await buildContext(env, now)); break;
         case '/api/ai/latest': res = await aiLatest(env); break;
         case '/api/ai/evaluation': res = json(await evaluation(env.DB, env.SYMBOL ?? 'XAU/USD')); break;
+        case '/api/gates': res = await gatesEndpoint(env); break;
         case '/api/news-ai': res = json(await newsBookSummary(env.DB)); break;
         case '/api/events': res = await eventsList(env, now); break;
         case '/api/events/study': res = json(await eventStudy(env.DB, env.SYMBOL ?? 'XAU/USD')); break;

@@ -96,6 +96,10 @@ function closeTrade(
   };
   s.position = null;
   events.push({ type: 'trade_close', ts, trade });
+  if (cfg.strategy.rearm && s.entriesToday < cfg.risk.maxEntriesPerDay && !s.haltedToday) {
+    s.signalDone = false;
+    s.rearmWait = true;
+  }
 }
 
 /** Executa a ordem de entrada pendente no open do candle c. */
@@ -117,7 +121,15 @@ function fillEntry(cfg: EngineConfig, s: SimState, c: Candle, o: Extract<Pending
   const byRisk = riskUsd / perLotRisk;
   const byExposure = (equity * cfg.risk.maxExposurePct) / 100 / (fill * oz1);
   const byMargin = (equity * cfg.risk.leverage) / (fill * oz1);
-  const lots = r6(floorStep(Math.min(byRisk, byExposure, byMargin), cfg.instrument.lotStep));
+  let lots = r6(floorStep(Math.min(byRisk, byExposure, byMargin), cfg.instrument.lotStep));
+  if (lots < cfg.instrument.minLot - 1e-12 && cfg.risk.minLotMaxRiskPct !== undefined) {
+    // Política opcional e explícita: opera o lote mínimo se o risco REAL dele couber no teto configurado (e a exposição/margem permitirem).
+    const realRiskPct = ((cfg.instrument.minLot * perLotRisk) / equity) * 100;
+    if (realRiskPct <= cfg.risk.minLotMaxRiskPct && cfg.instrument.minLot <= Math.min(byExposure, byMargin) + 1e-12) {
+      lots = cfg.instrument.minLot;
+      events.push({ type: 'risk', ts: c.ts, kind: 'min_lot_risk_override', detail: { realRiskPct, configuredRiskPct: cfg.risk.riskPerTradePct, capMaxPct: cfg.risk.minLotMaxRiskPct } });
+    }
+  }
   if (lots < cfg.instrument.minLot - 1e-12) {
     events.push({ type: 'risk', ts: c.ts, kind: 'size_below_min', detail: { byRisk, byExposure, byMargin, minLot: cfg.instrument.minLot } });
     return cancel('size_below_min');
@@ -168,6 +180,7 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
     s.entriesToday = 0;
     s.haltedToday = false;
     s.signalDone = false;
+    s.rearmWait = false;
     s.range = { hi: null, lo: null, count: 0, final: false, valid: false };
   }
 
@@ -268,8 +281,13 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
   if (inWindow && !s.signalDone && !s.position && !s.pending && !s.haltedToday && ready && s.range.valid && s.range.hi !== null && s.range.lo !== null) {
     const ema = s.ind.ema!, atr = s.ind.atr!;
     const buf = st.breakoutBufferUsd;
+    if (s.rearmWait) {
+      // só rearma quando o preço voltar a fechar dentro da faixa; sem isso o mesmo rompimento geraria sinais repetidos
+      if (c.close <= s.range.hi && c.close >= s.range.lo) s.rearmWait = false;
+    }
     let side: Side | null = null;
-    if (st.allowLong && c.close > s.range.hi + buf && c.close > ema) side = 'long';
+    if (s.rearmWait) side = null;
+    else if (st.allowLong && c.close > s.range.hi + buf && c.close > ema) side = 'long';
     else if (st.allowShort && c.close < s.range.lo - buf && c.close < ema) side = 'short';
     if (side) {
       s.signalDone = true;

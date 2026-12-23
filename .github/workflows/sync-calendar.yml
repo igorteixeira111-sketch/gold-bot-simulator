@@ -1,60 +1,18 @@
 name: Sincronizar calendário de notícias
-
 on:
   schedule:
     - cron: '30 6 * * 1'
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-
     steps:
-      - name: Baixar código
-        uses: actions/checkout@v4
-
-      - name: Configurar Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      # Verifica somente o formato das configurações.
-      # Nunca imprime os valores dos tokens.
-      - name: Verificar configurações de autenticação
-        env:
-          API_URL: ${{ vars.API_URL }}
-          ANALYST_TOKEN: ${{ secrets.ANALYST_TOKEN }}
-        run: |
-          node --input-type=module -e '
-            const token = process.env.ANALYST_TOKEN || "";
-            const url = process.env.API_URL || "";
-
-            const tokenPresente = token.length > 0;
-            const formatoValido = /^[a-fA-F0-9]{64}$/.test(token);
-
-            let urlValida = false;
-
-            try {
-              const parsed = new URL(url);
-              urlValida = parsed.protocol === "https:";
-            } catch {
-              urlValida = false;
-            }
-
-            console.log("Token presente:", tokenPresente);
-            console.log("Formato válido:", formatoValido);
-            console.log("API_URL válida:", urlValida);
-
-            if (!tokenPresente || !formatoValido || !urlValida) {
-              console.error("Configuração inválida. Verifique os Secrets e Variables.");
-              process.exit(1);
-            }
-          '
-
       - name: Importar BLS + FOMC
         env:
           API_URL: ${{ vars.API_URL }}

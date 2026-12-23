@@ -36,6 +36,8 @@ export interface StrategyParams {
   stopAtrMax: number;
   rr: number;
   breakoutBufferUsd: number;
+  /** Opcional (padrão desligado). Depois de uma operação fechada, permite novo sinal na mesma janela, desde que o preço volte a fechar dentro da faixa e rompa de novo. Limitado por risk.maxEntriesPerDay. */
+  rearm?: boolean;
   minRangeCandles: number;
   allowLong: boolean;
   allowShort: boolean;
@@ -59,6 +61,8 @@ export interface RiskParams {
   maxEntriesPerDay: number;
   maxExposurePct: number; // nocional máximo / patrimônio
   leverage: number; // margem simulada = nocional / alavancagem
+  /** Opcional. Se o lote mínimo exceder o risco por operação, opera o lote mínimo desde que o risco real fique até este % do patrimônio. Ausente = recusa (size_below_min). */
+  minLotMaxRiskPct?: number;
 }
 
 export interface EngineConfig {
@@ -126,6 +130,8 @@ export interface SimState {
   entriesToday: number;
   haltedToday: boolean;
   signalDone: boolean;
+  /** Rearme após operação: aguarda um fechamento dentro da faixa antes de aceitar novo sinal. Ausente em estados antigos. */
+  rearmWait?: boolean;
   range: RangeState;
   ind: IndState;
   /** Alturas das últimas faixas válidas (mais antiga primeiro). Ausente em estados antigos. */
