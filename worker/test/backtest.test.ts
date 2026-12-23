@@ -58,6 +58,19 @@ describe('backtest em fatias', () => {
     expect(d1.scalar(`SELECT COUNT(*) FROM trades WHERE mode='live'`)).toBe(0);
   });
 
+  it('reproduz a regra quantitativa M1 em backtest separado do modo base', async () => {
+    const { env, d1 } = await seed(2, { BACKTEST_CHUNK: '5000' });
+    const created = await createBacktest(env, null, D0, D0 + 2 * DAY, D0 + 3 * DAY, true);
+    expect('id' in created).toBe(true);
+    const id = (created as { id: number }).id;
+    const result = await advanceBacktest(env, id, D0 + 3 * DAY);
+    expect(result.status).toBe('done');
+    expect(d1.scalar(`SELECT ai_quantitative FROM backtest_runs WHERE id=?`, id)).toBe(1);
+    expect(d1.scalar(`SELECT COUNT(*) FROM signals WHERE mode='backtest' AND run_id=? AND reason='numeric_candle_pattern'`, id)).toBeGreaterThan(0);
+    expect(d1.scalar(`SELECT COUNT(*) FROM trades WHERE mode='backtest' AND run_id=?`, id)).toBeGreaterThan(0);
+    expect(d1.scalar(`SELECT COUNT(*) FROM trades WHERE mode='live'`)).toBe(0);
+  });
+
   it('registra buracos inesperados no intervalo (data_range) e não preenche candles', async () => {
     const { env, d1 } = await seed(2);
     const n = d1.scalar(`SELECT COUNT(*) FROM candles`);

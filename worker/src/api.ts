@@ -296,15 +296,15 @@ async function validation(env: Env, u: URL): Promise<Response> {
   const db = env.DB;
   const live = await loadLive(db);
   const liveRows = await loadTrades(db, new URL('http://x/'), { mode: 'live', runId: live?.epoch ?? 1 });
-  const runs = await all<{ id: number; strategy_version_id: number; from_ts: number; to_ts: number; status: string; summary: string | null; data_range: string | null; created_at: number; processed: number; total: number }>(
-    db, `SELECT id, strategy_version_id, from_ts, to_ts, status, summary, data_range, created_at, processed, total FROM backtest_runs ORDER BY id DESC LIMIT 20`);
+  const runs = await all<{ id: number; strategy_version_id: number; from_ts: number; to_ts: number; status: string; summary: string | null; data_range: string | null; created_at: number; processed: number; total: number; ai_quantitative: number }>(
+    db, `SELECT id, strategy_version_id, from_ts, to_ts, status, summary, data_range, created_at, processed, total, ai_quantitative FROM backtest_runs ORDER BY id DESC LIMIT 20`);
   const wanted = u.searchParams.get('runId');
   const sel = wanted && /^\d+$/.test(wanted) ? runs.find((r) => r.id === Number(wanted)) : runs.find((r) => r.status === 'done');
   let btBlock: unknown = null;
   if (sel) {
     const rows = await all<TradeRow>(db, `${TRADE_SELECT} WHERE t.mode = 'backtest' AND t.run_id = ?`, sel.id);
     const like = rows.map(toLike);
-    btBlock = { run: sel.id, summary: sel.summary ? JSON.parse(sel.summary) : null, byHour: byHour(like), byWeekday: byWeekday(like), byVolatility: byVolatility(like), beforeAfterCosts: { grossPnl: summarize(like, 1).grossPnl, netPnl: summarize(like, 1).netPnl, costsTotal: summarize(like, 1).costsTotal } };
+    btBlock = { run: sel.id, aiQuantitative: !!sel.ai_quantitative, summary: sel.summary ? JSON.parse(sel.summary) : null, byHour: byHour(like), byWeekday: byWeekday(like), byVolatility: byVolatility(like), beforeAfterCosts: { grossPnl: summarize(like, 1).grossPnl, netPnl: summarize(like, 1).netPnl, costsTotal: summarize(like, 1).costsTotal } };
   }
   const liveLike = liveRows.map(toLike);
   const ls = summarize(liveLike, live?.initialCapital ?? 10000);
@@ -312,7 +312,7 @@ async function validation(env: Env, u: URL): Promise<Response> {
   const overlapping = sel ? runs.filter((r) => r.from_ts < sel.to_ts && r.to_ts > sel.from_ts) : [];
   const versionsOnSamePeriod = new Set(overlapping.map((r) => r.strategy_version_id)).size;
   return json({
-    backtests: runs.map((r) => ({ id: r.id, versionId: r.strategy_version_id, from: iso(r.from_ts), to: iso(r.to_ts), status: r.status, processed: r.processed, total: r.total, summary: r.summary ? JSON.parse(r.summary) : null, dataRange: r.data_range ? JSON.parse(r.data_range) : null })),
+    backtests: runs.map((r) => ({ id: r.id, versionId: r.strategy_version_id, aiQuantitative: !!r.ai_quantitative, from: iso(r.from_ts), to: iso(r.to_ts), status: r.status, processed: r.processed, total: r.total, summary: r.summary ? JSON.parse(r.summary) : null, dataRange: r.data_range ? JSON.parse(r.data_range) : null })),
     backtest: btBlock,
     live: { summary: ls, byHour: byHour(liveLike), byWeekday: byWeekday(liveLike), byVolatility: byVolatility(liveLike), beforeAfterCosts: { grossPnl: ls.grossPnl, netPnl: ls.netPnl, costsTotal: ls.costsTotal } },
     warnings: [
@@ -551,10 +551,11 @@ async function adminRoutes(req: Request, env: Env, u: URL, deps: Deps, user: str
     const from = parseTime(typeof body?.from === 'string' ? body.from : null);
     const to = parseTime(typeof body?.to === 'string' ? body.to : null);
     if (!body || from === null || to === null || to <= from) return err(400, 'Informe from e to (ISO ou epoch), com to > from');
+    if (body.aiQuantitative !== undefined && typeof body.aiQuantitative !== 'boolean') return err(400, 'aiQuantitative deve ser booleano');
     const versionId = typeof body.versionId === 'number' ? body.versionId : null;
-    const r = await createBacktest(env, versionId, from, to, now);
+    const r = await createBacktest(env, versionId, from, to, now, body.aiQuantitative ?? false);
     if ('error' in r) return err(400, r.error);
-    return json({ id: r.id, status: 'running', note: 'O backtest avança a cada ciclo agendado ou por POST /api/admin/backtests/:id/advance.' }, 201);
+    return json({ id: r.id, status: 'running', aiQuantitative: body.aiQuantitative ?? false, note: 'O backtest avança a cada ciclo agendado ou por POST /api/admin/backtests/:id/advance.' }, 201);
   }
   const adv = /^\/api\/admin\/backtests\/(\d+)\/advance$/.exec(path);
   if (adv && method === 'POST') return json(await advanceBacktest(env, Number(adv[1]), now));

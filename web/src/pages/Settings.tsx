@@ -41,6 +41,7 @@ function Admin({ active, onChanged, onLogout }: { active: J; onChanged: () => vo
   const [note, setNote] = useState('');
   const [bf, setBf] = useState({ from: '', to: '' });
   const [bt, setBt] = useState({ from: '', to: '' });
+  const [btAiQuantitative, setBtAiQuantitative] = useState(false);
   const [report, setReport] = useState<J>(null);
 
   const refresh = useCallback(async () => {
@@ -73,6 +74,14 @@ function Admin({ active, onChanged, onLogout }: { active: J; onChanged: () => vo
     }
     if (!Object.keys(params).length) return setMsg({ kind: 'bad', text: 'Altere ao menos um campo.' });
     void run('Criar versão', '/api/admin/versions', { params, note }).then((r) => { if (r) setForm({}); });
+  };
+
+  const createBacktest = () => {
+    void run(
+      btAiQuantitative ? 'Criar backtest IA quantitativa M1' : 'Criar backtest da estratégia-base',
+      '/api/admin/backtests',
+      { ...bt, aiQuantitative: btAiQuantitative },
+    );
   };
 
   const srcStatus = src?.source?.status;
@@ -122,8 +131,9 @@ function Admin({ active, onChanged, onLogout }: { active: J; onChanged: () => vo
       <Card title="Dados históricos reais e backtest">
         <div className="space-y-3 text-sm">
           <div className="flex flex-wrap items-center gap-2"><span className="w-28 text-muted">Backfill</span><input type="date" value={bf.from} onChange={(e) => setBf({ ...bf, from: e.target.value })} /><input type="date" value={bf.to} onChange={(e) => setBf({ ...bf, to: e.target.value })} /><Btn onClick={() => void run('Backfill', '/api/admin/backfill', bf)}>Buscar candles (até 3 dias)</Btn></div>
-          <div className="flex flex-wrap items-center gap-2"><span className="w-28 text-muted">Backtest</span><input type="date" value={bt.from} onChange={(e) => setBt({ ...bt, from: e.target.value })} /><input type="date" value={bt.to} onChange={(e) => setBt({ ...bt, to: e.target.value })} /><Btn onClick={() => void run('Criar backtest', '/api/admin/backtests', bt)}>Criar backtest</Btn></div>
-          <p className="text-xs text-muted">O backtest usa somente candles reais já armazenados e avança a cada ciclo agendado (ou veja o resultado em Validação).</p>
+          <div className="flex flex-wrap items-center gap-2"><span className="w-28 text-muted">Backtest</span><input type="date" value={bt.from} onChange={(e) => setBt({ ...bt, from: e.target.value })} /><input type="date" value={bt.to} onChange={(e) => setBt({ ...bt, to: e.target.value })} /><Btn onClick={createBacktest}>Criar backtest</Btn></div>
+          <label className="flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={btAiQuantitative} onChange={(e) => setBtAiQuantitative(e.target.checked)} className="mt-0.5 accent-[#d4af37]" /><span><b className="text-gold">Testar IA quantitativa M1</b> — replay da regra de candles, com custos, limites e bloqueio das notícias cadastradas. Não reproduz o LLM externo nem decisões históricas que não foram gravadas.</span></label>
+          <p className="text-xs text-muted">Usa apenas candles reais já armazenados. A execução avança em ciclos agendados; acompanhe o progresso e resultado em Validação.</p>
         </div>
       </Card>
 

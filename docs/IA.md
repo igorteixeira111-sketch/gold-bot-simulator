@@ -35,6 +35,8 @@ npm run walk-forward -w engine -- --api https://SEU-WORKER.workers.dev \
 
 O relatório reserva cronologicamente 70% inicial para desenvolvimento e divide os 30% finais em janelas OOS; também compara períodos/regimes, eleva os custos em 50% e varia o slippage entre 1,0× e 1,5× usando apenas volatilidade anterior. Faça backfill suficiente antes de rodar. **Não ajuste os parâmetros olhando o OOS**; um número mínimo de operações, sozinho, não demonstra vantagem. A análise histórica do LLM não é uma validação confiável, pois o modelo pode ter visto esses dados no treinamento.
 
+Em Configurações → Dados históricos reais e backtest, habilite **Testar IA quantitativa M1** para reproduzir a regra de candles sobre os candles reais do backfill. Esse replay aplica sizing, custos, limites fixos e bloqueios dos eventos cadastrados. Ele não reexecuta o GitHub Models nem inventa análises externas para o passado; decisões do LLM só podem ser avaliadas forward quando foram efetivamente registradas ao vivo.
+
 ## Notícias
 - Importe o calendário em Configurações (JSON). Classes: A=1,0 (FOMC, NFP, CPI core), B=0,5, C=0,2, D=0,2. Use datas de fontes oficiais.
 - Classe A/B: bloqueio de entradas de 15 min antes a 30 min depois (`news_blackout`).
