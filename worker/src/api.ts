@@ -70,19 +70,31 @@ interface TradeRow {
   entry_price: number; exit_price: number; stop: number; target: number; cost_spread: number; cost_slippage: number; cost_commission: number;
   cost_financing: number; costs_kind: string; pnl_gross: number; pnl_net: number; pnl_pct: number; risk_usd: number; entry_reason: string;
   exit_reason: string; atr_entry: number | null; range_hi: number | null; range_lo: number | null; ambiguous: number; version: number;
+  signal_ts: number | null; signal_side: string | null; signal_reason: string | null; signal_price: number | null; signal_details: string | null;
 }
 
-const mapTrade = (r: TradeRow) => ({
-  id: r.id, mode: r.mode, runId: r.run_id, strategyVersion: r.version, side: r.side, lots: r.lots,
-  entryTs: r.entry_ts, exitTs: r.exit_ts, entryTime: iso(r.entry_ts), exitTime: iso(r.exit_ts),
-  entryPrice: r.entry_price, exitPrice: r.exit_price, stop: r.stop, target: r.target,
-  costSpread: r.cost_spread, costSlippage: r.cost_slippage, costCommission: r.cost_commission, costFinancing: r.cost_financing,
-  costsTotal: r.cost_spread + r.cost_slippage + r.cost_commission + r.cost_financing, costsKind: r.costs_kind,
-  pnlGross: r.pnl_gross, pnlNet: r.pnl_net, pnlPct: r.pnl_pct, riskUsd: r.risk_usd,
-  entryReason: r.entry_reason, exitReason: r.exit_reason, atrEntry: r.atr_entry, rangeHi: r.range_hi, rangeLo: r.range_lo, ambiguous: !!r.ambiguous,
-});
+const mapTrade = (r: TradeRow) => {
+  const details = r.signal_details ? JSON.parse(r.signal_details) as Record<string, unknown> : null;
+  return {
+    id: r.id, mode: r.mode, runId: r.run_id, strategyVersion: r.version, side: r.side, lots: r.lots,
+    entryTs: r.entry_ts, exitTs: r.exit_ts, entryTime: iso(r.entry_ts), exitTime: iso(r.exit_ts),
+    entryPrice: r.entry_price, exitPrice: r.exit_price, stop: r.stop, target: r.target,
+    costSpread: r.cost_spread, costSlippage: r.cost_slippage, costCommission: r.cost_commission, costFinancing: r.cost_financing,
+    costsTotal: r.cost_spread + r.cost_slippage + r.cost_commission + r.cost_financing, costsKind: r.costs_kind,
+    pnlGross: r.pnl_gross, pnlNet: r.pnl_net, pnlPct: r.pnl_pct, riskUsd: r.risk_usd,
+    rMultiple: r.risk_usd > 0 ? r.pnl_net / r.risk_usd : null,
+    result: r.pnl_net > 0 ? 'win' : r.pnl_net < 0 ? 'loss' : 'break_even',
+    entryReason: r.entry_reason, exitReason: r.exit_reason, atrEntry: r.atr_entry, rangeHi: r.range_hi, rangeLo: r.range_lo, ambiguous: !!r.ambiguous,
+    signalTs: r.signal_ts, signalTime: iso(r.signal_ts), signalSide: r.signal_side, signalReason: r.signal_reason,
+    signalPrice: r.signal_price, evaluation: details?.evaluation ?? null,
+  };
+};
 
-const TRADE_SELECT = `SELECT t.*, v.version AS version FROM trades t JOIN strategy_versions v ON v.id = t.strategy_version_id`;
+const TRADE_SELECT = `SELECT t.*, v.version AS version,
+  s.candle_ts AS signal_ts, s.side AS signal_side, s.reason AS signal_reason, s.price AS signal_price, s.details AS signal_details
+  FROM trades t JOIN strategy_versions v ON v.id = t.strategy_version_id
+  LEFT JOIN signals s ON s.mode = t.mode AND s.run_id = t.run_id AND s.strategy_version_id = t.strategy_version_id
+    AND s.instrument_id = t.instrument_id AND s.candle_ts = t.entry_ts - 60 AND s.side = t.side`;
 
 async function scope(db: DB, u: URL): Promise<{ mode: 'live' | 'backtest'; runId: number } | null> {
   const mode = u.searchParams.get('mode') === 'backtest' ? 'backtest' : 'live';
@@ -107,7 +119,8 @@ async function loadTrades(db: DB, u: URL, sc: { mode: string; runId: number }, l
   if (side === 'long' || side === 'short') { w.push('t.side = ?'); p.push(side); }
   const res = u.searchParams.get('result');
   if (res === 'win') w.push('t.pnl_net > 0');
-  if (res === 'loss') w.push('t.pnl_net <= 0');
+  if (res === 'loss') w.push('t.pnl_net < 0');
+  if (res === 'break_even') w.push('t.pnl_net = 0');
   return all<TradeRow>(db, `${TRADE_SELECT} WHERE ${w.join(' AND ')} ORDER BY t.exit_ts DESC LIMIT ? OFFSET ?`, ...p, limit, offset);
 }
 
@@ -235,8 +248,9 @@ async function tradesEndpoint(env: Env, u: URL): Promise<Response> {
   const rows = await loadTrades(env.DB, u, sc, limit, offset);
   const trades = rows.map(mapTrade);
   if (csv) {
-    const cols = ['id', 'entryTime', 'exitTime', 'side', 'entryPrice', 'exitPrice', 'lots', 'stop', 'target', 'costSpread', 'costSlippage', 'costCommission', 'costFinancing', 'costsKind', 'pnlGross', 'pnlNet', 'pnlPct', 'entryReason', 'exitReason', 'strategyVersion', 'ambiguous'];
-    return csvResponse('operacoes.csv', toCsv(trades as unknown as Record<string, unknown>[], cols, locale(u)));
+    const csvTrades = trades.map((t) => ({ ...t, evaluation: JSON.stringify(t.evaluation) }));
+    const cols = ['id', 'entryTime', 'exitTime', 'side', 'entryPrice', 'exitPrice', 'lots', 'stop', 'target', 'costSpread', 'costSlippage', 'costCommission', 'costFinancing', 'costsKind', 'pnlGross', 'pnlNet', 'pnlPct', 'riskUsd', 'rMultiple', 'result', 'signalTime', 'signalPrice', 'signalReason', 'evaluation', 'entryReason', 'exitReason', 'strategyVersion', 'ambiguous'];
+    return csvResponse('operacoes.csv', toCsv(csvTrades as unknown as Record<string, unknown>[], cols, locale(u)));
   }
   return json({ mode: sc.mode, runId: sc.runId, trades, limit, offset });
 }

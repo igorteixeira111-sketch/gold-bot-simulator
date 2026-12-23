@@ -16,6 +16,11 @@ describe('estratégia gold_range', () => {
     const { events } = run(cfg, breakoutDay(up));
     const sig = events.find((e) => e.type === 'signal');
     expect(sig).toMatchObject({ side: 'long', status: 'acted' });
+    expect(sig?.type === 'signal' ? sig.evaluation : null).toMatchObject({
+      evaluator: 'range_breakout',
+      setup: { side: 'long', emaConfirmed: true },
+      controls: { outcome: 'entry_created' },
+    });
     const open = events.find((e) => e.type === 'trade_open');
     expect(open!.type === 'trade_open' && open!.position.entryTs).toBe((sig as { ts: number }).ts + 60);
     // entrada = open do candle seguinte + meio spread + slippage

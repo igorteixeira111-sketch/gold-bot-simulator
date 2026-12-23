@@ -37,7 +37,8 @@ export function eventStatements(db: DB, ctx: PersistCtx, tagged: Tagged[]): D1Pr
           .bind(mode, runId, versionId, instrument, ev.ts, ev.side, ev.status, ev.reason, ev.price,
             JSON.stringify({ stopDist: ev.stopDist, targetDist: ev.targetDist, ema: ev.ema, atr: ev.atr, rangeHi: ev.rangeHi, rangeLo: ev.rangeLo, costR: ev.costR,
               ...(ev.numeric ? { signalSource: 'quantitative_m1', ...ev.numeric } : {}),
-              ...(ev.ai ? { aiPattern: ev.ai.pattern, aiReason: ev.ai.reason, aiConfidence: ev.ai.confidence } : {}) }), now, ev.shadow ?? null));
+              ...(ev.ai ? { aiPattern: ev.ai.pattern, aiReason: ev.ai.reason, aiConfidence: ev.ai.confidence } : {}),
+              evaluation: ev.evaluation }), now, ev.shadow ?? null));
         break;
       case 'order':
         out.push(db.prepare(`INSERT INTO virtual_orders (mode, run_id, strategy_version_id, instrument_id, signal_ts, kind, side, status, reason, filled_ts, fill_price, lots, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)

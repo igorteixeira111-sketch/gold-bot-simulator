@@ -281,10 +281,22 @@ describe('relatórios com dados persistidos (ciclo ao vivo real do motor)', () =
     expect(t.side).toBe('long');
     expect(t.pnlNet).toBeCloseTo(t.pnlGross - t.costsTotal, 6);
     expect(t.costsKind).toBeTruthy();
+    expect(t.signalTs).toBe(t.entryTs - 60);
+    expect(t.evaluation).toMatchObject({
+      evaluator: 'quantitative_m1',
+      aiMode: 'active',
+      aiArmed: true,
+      setup: { side: 'long', emaConfirmed: true },
+      numeric: { accepted: true },
+      controls: { outcome: 'entry_created' },
+    });
+    expect(t.rMultiple).toBeCloseTo(t.pnlNet / t.riskUsd, 6);
     expect(d1.scalar(`SELECT COUNT(*) FROM trades`)).toBe(1);
     // filtros
     expect(((await (await call('GET', '/api/trades?side=short')).json()) as any).trades).toHaveLength(0);
     expect(((await (await call('GET', '/api/trades?result=win')).json()) as any).trades).toHaveLength(t.pnlNet > 0 ? 1 : 0);
+    expect(((await (await call('GET', '/api/trades?result=loss')).json()) as any).trades).toHaveLength(t.pnlNet < 0 ? 1 : 0);
+    expect(((await (await call('GET', '/api/trades?result=break_even')).json()) as any).trades).toHaveLength(t.pnlNet === 0 ? 1 : 0);
     // relatório
     const rep = (await (await call('GET', '/api/reports?period=weekly')).json()) as any;
     expect(rep.summary.trades).toBe(1);
@@ -299,6 +311,8 @@ describe('relatórios com dados persistidos (ciclo ao vivo real do motor)', () =
     expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]); // BOM UTF-8 (Excel)
     const body = await csv.text();
     expect(body.split('\n')[0]).toContain(';');
+    expect(body.split('\n')[0]).toContain('evaluation');
+    expect(body).toContain('accepted');
     expect(body).toMatch(/\d,\d/);
     const csvEn = await (await call('GET', '/api/trades?format=csv')).text();
     expect(csvEn.split('\n')[0]).toContain(',');

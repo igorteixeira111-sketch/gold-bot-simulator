@@ -1,5 +1,5 @@
 import type {
-  Candle, ClosedTrade, EngineConfig, EngineEvent, PendingOrder, Position, Side, SimState, StepOptions, StepOutput,
+  Candle, ClosedTrade, EngineConfig, EngineEvent, PendingOrder, Position, Side, SignalEvaluation, SimState, StepOptions, StepOutput,
 } from './types';
 import { HARD_MAX_ENTRIES_PER_DAY, HARD_RISK_PER_TRADE_PCT } from './types';
 import { dayKey, hm, minuteOfDay } from './time';
@@ -17,6 +17,7 @@ import { validateCandle } from './validate';
  */
 
 const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
+const NUMERIC_THRESHOLDS = { minBodyRatio: 0.55, minCloseLocation: 0.7, minScore: 0.75, maxImpulseAtr: 2.5 } as const;
 
 function median(a: number[]): number {
   const b = [...a].sort((x, y) => x - y);
@@ -27,7 +28,7 @@ function median(a: number[]): number {
 function numericCandleScore(c: Candle, side: Side | null, boundary: number, atr: number) {
   const candleRange = c.high - c.low;
   if (candleRange <= 0 || atr <= 0 || side === null) {
-    return { signalCode: 0 as const, pattern: 'none', score: 0, bodyRatio: 0, closeLocation: 0, impulseAtr: 0, reason: 'no_breakout' };
+    return { signalCode: 0 as const, pattern: 'none', score: 0, bodyRatio: 0, closeLocation: 0, breakoutStrength: 0, directionMatched: false, impulseAtr: 0, reason: 'no_breakout' };
   }
   const bodyRatio = Math.abs(c.close - c.open) / candleRange;
   const closeRaw = (c.close - c.low) / candleRange;
@@ -39,15 +40,16 @@ function numericCandleScore(c: Candle, side: Side | null, boundary: number, atr:
   const score = 0.4 * bodyRatio + 0.3 * closeLocation + 0.3 * breakoutStrength;
   let reason = 'confirmed';
   if (!directionMatches) reason = 'candle_direction_mismatch';
-  else if (bodyRatio < 0.55) reason = 'small_candle_body';
-  else if (closeLocation < 0.7) reason = 'weak_close';
-  else if (impulseAtr > 2.5) reason = 'oversized_candle';
-  else if (score < 0.75) reason = 'low_score';
+  else if (bodyRatio < NUMERIC_THRESHOLDS.minBodyRatio) reason = 'small_candle_body';
+  else if (closeLocation < NUMERIC_THRESHOLDS.minCloseLocation) reason = 'weak_close';
+  else if (impulseAtr > NUMERIC_THRESHOLDS.maxImpulseAtr) reason = 'oversized_candle';
+  else if (score < NUMERIC_THRESHOLDS.minScore) reason = 'low_score';
   const accepted = reason === 'confirmed';
   return {
     signalCode: accepted ? (side === 'long' ? 1 : -1) as -1 | 1 : 0 as const,
     pattern: accepted ? side === 'long' ? 'bullish_momentum_candle' : 'bearish_momentum_candle' : 'none',
-    score: r6(score), bodyRatio: r6(bodyRatio), closeLocation: r6(closeLocation), impulseAtr: r6(impulseAtr), reason,
+    score: r6(score), bodyRatio: r6(bodyRatio), closeLocation: r6(closeLocation),
+    breakoutStrength: r6(breakoutStrength), directionMatched: directionMatches, impulseAtr: r6(impulseAtr), reason,
   };
 }
 
@@ -323,6 +325,7 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
     if (opts.numericAnalysis) events.push({
       type: 'quant_signal', ts: c.ts, signalCode: quantDecision.signalCode, pattern: quantDecision.pattern,
       score: quantDecision.score, bodyRatio: quantDecision.bodyRatio, closeLocation: quantDecision.closeLocation,
+      breakoutStrength: quantDecision.breakoutStrength, directionMatched: quantDecision.directionMatched,
       impulseAtr: quantDecision.impulseAtr, reason: quantDecision.reason,
     });
   }
@@ -333,7 +336,9 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
     const aiArmed = opts.aiArmed ?? false;
     const numeric = quantDecision && quantDecision.signalCode !== 0 ? {
       signalCode: quantDecision.signalCode, pattern: quantDecision.pattern, score: quantDecision.score,
-      bodyRatio: quantDecision.bodyRatio, closeLocation: quantDecision.closeLocation, impulseAtr: quantDecision.impulseAtr,
+      bodyRatio: quantDecision.bodyRatio, closeLocation: quantDecision.closeLocation,
+      breakoutStrength: quantDecision.breakoutStrength, directionMatched: quantDecision.directionMatched,
+      impulseAtr: quantDecision.impulseAtr,
     } : undefined;
     if (opts.aiMode === 'shadow' || (opts.aiMode === 'active' && !aiArmed)) side = null;
     else if (opts.aiMode === 'active' && aiArmed) side = s.rearmWait ? null : quantSide && numeric ? quantSide : null;
@@ -369,11 +374,56 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
         if (opts.aiVeto.mode === 'active') blocked = 'ai_veto';
         else shadow = `ai_would_veto: ${opts.aiVeto.reason}`;
       }
+      const quantitativeEvaluator = opts.aiMode === 'active' && aiArmed;
+      const evaluation: SignalEvaluation = {
+        evaluator: quantitativeEvaluator ? 'quantitative_m1' : 'range_breakout',
+        aiMode: opts.aiMode ?? 'off',
+        aiArmed,
+        candle: { open: c.open, high: c.high, low: c.low, close: c.close },
+        setup: {
+          side,
+          rangeHigh: s.range.hi,
+          rangeLow: s.range.lo,
+          breakoutBufferUsd: st.breakoutBufferUsd,
+          breakoutLevel: side === 'long' ? s.range.hi + st.breakoutBufferUsd : s.range.lo - st.breakoutBufferUsd,
+          ema,
+          emaConfirmed: side === 'long' ? c.close > ema : c.close < ema,
+        },
+        numeric: quantDecision ? {
+          pattern: quantDecision.pattern,
+          score: quantDecision.score,
+          bodyRatio: quantDecision.bodyRatio,
+          closeLocation: quantDecision.closeLocation,
+          breakoutStrength: quantDecision.breakoutStrength,
+          directionMatched: quantDecision.directionMatched,
+          impulseAtr: quantDecision.impulseAtr,
+          accepted: quantDecision.signalCode !== 0,
+          reason: quantDecision.reason,
+          thresholds: NUMERIC_THRESHOLDS,
+        } : null,
+        externalAi: opts.aiTrade || opts.aiVeto ? {
+          decision: opts.aiTrade?.side ?? null,
+          pattern: opts.aiTrade?.pattern ?? 'none',
+          reason: opts.aiTrade?.reason ?? '',
+          confidence: opts.aiTrade?.confidence ?? 0,
+          veto: opts.aiVeto ? { active: opts.aiVeto.veto, reason: opts.aiVeto.reason } : null,
+        } : null,
+        controls: {
+          entriesAllowed: opts.entriesAllowed,
+          newsBlackout: !!opts.blackout,
+          costR: r6(costR),
+          maxCostR: f.maxCostR ?? 0,
+          entriesToday: s.entriesToday,
+          maxEntriesPerDay: Math.min(cfg.risk.maxEntriesPerDay, HARD_MAX_ENTRIES_PER_DAY),
+          outcome: blocked ? 'suppressed' : 'entry_created',
+          reason: blocked ?? (aiArmed ? 'numeric_candle_pattern' : side === 'long' ? 'range_break_up' : 'range_break_down'),
+        },
+      };
       if (blocked) {
-        events.push({ ...base, status: 'suppressed', reason: blocked, costR: r6(costR) });
+        events.push({ ...base, evaluation, status: 'suppressed', reason: blocked, costR: r6(costR) });
       } else {
         const reason = aiArmed ? 'numeric_candle_pattern' : side === 'long' ? 'range_break_up' : 'range_break_down';
-        events.push({ ...base, status: 'acted', reason, costR: r6(costR), ...(shadow ? { shadow } : {}) });
+        events.push({ ...base, evaluation, status: 'acted', reason, costR: r6(costR), ...(shadow ? { shadow } : {}) });
         s.pending = { kind: 'entry', side, signalTs: c.ts, stopDist, targetDist: stopDist * st.rr, reason, atr, rangeHi: s.range.hi, rangeLo: s.range.lo };
         events.push({ type: 'order', ts: c.ts, kind: 'entry', side, status: 'created', reason, signalTs: c.ts });
       }

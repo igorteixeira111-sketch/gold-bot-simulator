@@ -171,8 +171,8 @@ export interface ClosedTrade {
 }
 
 export type EngineEvent =
-  | { type: 'signal'; ts: number; side: Side; status: 'acted' | 'suppressed'; reason: string; shadow?: string; costR?: number; ai?: { pattern: string; reason: string; confidence: number }; numeric?: { signalCode: -1 | 1; pattern: string; score: number; bodyRatio: number; closeLocation: number; impulseAtr: number }; price: number; stopDist: number; targetDist: number; ema: number; atr: number; rangeHi: number; rangeLo: number }
-  | { type: 'quant_signal'; ts: number; signalCode: -1 | 0 | 1; pattern: string; score: number; bodyRatio: number; closeLocation: number; impulseAtr: number; reason: string }
+  | { type: 'signal'; ts: number; side: Side; status: 'acted' | 'suppressed'; reason: string; shadow?: string; costR?: number; ai?: { pattern: string; reason: string; confidence: number }; numeric?: { signalCode: -1 | 1; pattern: string; score: number; bodyRatio: number; closeLocation: number; breakoutStrength: number; directionMatched: boolean; impulseAtr: number }; evaluation: SignalEvaluation; price: number; stopDist: number; targetDist: number; ema: number; atr: number; rangeHi: number; rangeLo: number }
+  | { type: 'quant_signal'; ts: number; signalCode: -1 | 0 | 1; pattern: string; score: number; bodyRatio: number; closeLocation: number; breakoutStrength: number; directionMatched: boolean; impulseAtr: number; reason: string }
   | { type: 'order'; ts: number; kind: 'entry' | 'exit'; side: Side | null; status: 'created' | 'filled' | 'cancelled'; reason: string; signalTs: number; price?: number; lots?: number }
   | { type: 'trade_open'; ts: number; position: Position }
   | { type: 'trade_close'; ts: number; trade: ClosedTrade }
@@ -194,6 +194,51 @@ export interface StepOptions {
   aiArmed?: boolean;
   numericAnalysis?: boolean;
   slippageMultiplier?: number;
+}
+
+export interface SignalEvaluation {
+  evaluator: 'quantitative_m1' | 'range_breakout';
+  aiMode: 'off' | 'shadow' | 'active';
+  aiArmed: boolean;
+  candle: { open: number; high: number; low: number; close: number };
+  setup: {
+    side: Side;
+    rangeHigh: number;
+    rangeLow: number;
+    breakoutBufferUsd: number;
+    breakoutLevel: number;
+    ema: number;
+    emaConfirmed: boolean;
+  };
+  numeric: {
+    pattern: string;
+    score: number;
+    bodyRatio: number;
+    closeLocation: number;
+    breakoutStrength: number;
+    directionMatched: boolean;
+    impulseAtr: number;
+    accepted: boolean;
+    reason: string;
+    thresholds: { minBodyRatio: number; minCloseLocation: number; minScore: number; maxImpulseAtr: number };
+  } | null;
+  externalAi: {
+    decision: Side | null;
+    pattern: string;
+    reason: string;
+    confidence: number;
+    veto: { active: boolean; reason: string } | null;
+  } | null;
+  controls: {
+    entriesAllowed: boolean;
+    newsBlackout: boolean;
+    costR: number;
+    maxCostR: number;
+    entriesToday: number;
+    maxEntriesPerDay: number;
+    outcome: 'entry_created' | 'suppressed';
+    reason: string;
+  };
 }
 
 export interface StepOutput {
