@@ -11,6 +11,35 @@ const up = (m: number) => 4002 + (m - 550) * 0.05; // sobe devagar após o rompi
 const run = (cfg: EngineConfig, candles: Candle[]) => runSteps(() => cfg, newState(cfg), candles);
 
 describe('estratégia gold_range', () => {
+  it('executa ordem direta da IA fora da faixa matinal quando ativa e armada', () => {
+    const cfg = cfgTest();
+    const candles = makeDay(D0, 7 * 60, 18 * 60, () => 4000);
+    const { events } = runSteps(
+      () => cfg,
+      newState(cfg),
+      candles,
+      () => ({
+        entriesAllowed: true,
+        aiMode: 'active',
+        aiArmed: true,
+        aiTrade: {
+          mode: 'active',
+          side: 'long',
+          pattern: 'external_ai_direction',
+          reason: 'IA ordenou compra',
+          confidence: 0.8,
+        },
+      }),
+    );
+    const signal = events.find((e) => e.type === 'signal');
+    expect(signal).toMatchObject({
+      side: 'long',
+      status: 'acted',
+      reason: 'numeric_candle_pattern',
+      ai: { pattern: 'external_ai_direction', confidence: 0.8 },
+    });
+  });
+
   it('compra no rompimento da faixa e executa no OPEN do candle seguinte (sem olhar o futuro)', () => {
     const cfg = cfgTest();
     const { events } = run(cfg, breakoutDay(up));
@@ -256,7 +285,7 @@ describe('configuração', () => {
     expect(validateConfig(c)).toEqual([]);
     expect(c.risk).toMatchObject({ initialCapital: 10000, riskPerTradePct: 0.5, maxEntriesPerDay: 50, maxExposurePct: 100 });
     expect(c.risk.maxDailyLossPct).toBeUndefined();
-    expect(c.strategy).toMatchObject({ rangeStart: '08:00', rangeEnd: '09:00', entryEnd: '17:00', closeAt: '21:30', emaPeriod: 50, rr: 2 });
+    expect(c.strategy).toMatchObject({ rangeStart: '08:00', rangeEnd: '09:00', entryEnd: '21:30', closeAt: '21:30', emaPeriod: 50, rr: 2 });
   });
   it('rejeita configurações inválidas', () => {
     const c = defaultConfig();

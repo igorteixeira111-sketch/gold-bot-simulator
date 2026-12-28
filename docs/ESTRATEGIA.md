@@ -5,7 +5,7 @@ Todos os horários são **UTC**. Parâmetros padrão (editáveis em Configuraç�
 | Parâmetro | Padrão |
 |---|---|
 | Faixa de referência | 08:00–09:00 |
-| Janela de entradas | 09:00–17:00 |
+| Janela mecânica de entradas | 09:00–21:30 |
 | EMA | 50 (semeada com a média simples dos 50 primeiros fechamentos) |
 | ATR | 14 (Wilder) |
 | Stop | distância = altura da faixa, limitada a [1×ATR, 3×ATR] |
@@ -23,7 +23,7 @@ Todos os horários são **UTC**. Parâmetros padrão (editáveis em Configuraç�
    - **Compra**: `close > hi + folga` **e** `close > EMA50` (confirmação de tendência).
    - **Venda**: `close < lo − folga` **e** `close < EMA50`.
 3. Exige indicadores prontos (histórico suficiente para EMA e ATR). Sem histórico suficiente o sinal é registrado como *suprimido (warmup)* e não vira operação.
-4. A estratégia-base aceita o primeiro rompimento válido. Na regra quantitativa ativa, pode haver rearme após um fechamento de volta dentro da faixa; permanece sujeita ao limite rígido de 50 entradas/dia.
+4. A estratégia-base aceita o primeiro rompimento válido durante a janela mecânica. Quando a IA quantitativa está ativa e armada, uma direção `long` ou `short` fornecida pela análise externa pode ser executada a qualquer momento em que houver candle fechado elegível, antes do encerramento às 21:30; sem direção externa, a regra M1 continua usando rompimentos quantitativos. Rearmes permanecem sujeitos ao limite rígido de 50 entradas/dia.
 5. **Stop Loss** = preço de execução ∓ distância do stop; **Take Profit** = preço de execução ± distância × R.
 6. **Encerramento por horário**: a posição aberta é fechada na abertura do primeiro candle ≥ 21:30 (ou do primeiro candle do dia seguinte, marcado `time_close_late`).
 7. **Limites**: cada entrada respeita teto de 0,5% de risco, limite de 50 entradas por dia, exposição e margem. Não há suspensão automática por perda diária, drawdown acumulado ou sequência de perdas; use a pausa imediata para interromper entradas.

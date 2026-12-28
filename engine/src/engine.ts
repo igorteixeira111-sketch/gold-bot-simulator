@@ -313,7 +313,9 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
   // 7) sinal (apenas se estiver tudo em ordem)
   const ready = indReady(s.ind);
   const inWindow = m >= re && m < hm(st.entryEnd);
-  const quantEligible = inWindow && ready && s.range.valid && s.range.hi !== null && s.range.lo !== null;
+  const aiArmedActive = opts.aiMode === 'active' && (opts.aiArmed ?? false);
+  const aiDirectSide = aiArmedActive ? opts.aiTrade?.side ?? null : null;
+  const quantEligible = ready && (inWindow || aiArmedActive) && s.range.valid && s.range.hi !== null && s.range.lo !== null;
   if (s.rearmWait && quantEligible && c.close <= s.range.hi! && c.close >= s.range.lo!) s.rearmWait = false;
   let quantSide: Side | null = null;
   let quantDecision: ReturnType<typeof numericCandleScore> | null = null;
@@ -329,7 +331,7 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
       impulseAtr: quantDecision.impulseAtr, reason: quantDecision.reason,
     });
   }
-  if (inWindow && !s.signalDone && !s.position && !s.pending && !s.haltedToday && ready && s.range.valid && s.range.hi !== null && s.range.lo !== null) {
+  if ((inWindow || aiArmedActive) && !s.signalDone && !s.position && !s.pending && !s.haltedToday && ready) {
     const ema = s.ind.ema!, atr = s.ind.atr!;
     let side: Side | null = null;
     const aiActive = opts.aiMode === 'active' || opts.aiTrade?.mode === 'active';
@@ -341,18 +343,22 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
       impulseAtr: quantDecision.impulseAtr,
     } : undefined;
     if (opts.aiMode === 'shadow' || (opts.aiMode === 'active' && !aiArmed)) side = null;
-    else if (opts.aiMode === 'active' && aiArmed) side = s.rearmWait ? null : quantSide && numeric ? quantSide : null;
+    else if (opts.aiMode === 'active' && aiArmed) side = aiDirectSide ?? (s.rearmWait ? null : quantSide && numeric ? quantSide : null);
     else if (s.rearmWait) side = null;
-    else if (st.allowLong && c.close > s.range.hi + st.breakoutBufferUsd && c.close > ema) side = 'long';
-    else if (st.allowShort && c.close < s.range.lo - st.breakoutBufferUsd && c.close < ema) side = 'short';
+    else if (s.range.valid && s.range.hi !== null && s.range.lo !== null && st.allowLong && c.close > s.range.hi + st.breakoutBufferUsd && c.close > ema) side = 'long';
+    else if (s.range.valid && s.range.hi !== null && s.range.lo !== null && st.allowShort && c.close < s.range.lo - st.breakoutBufferUsd && c.close < ema) side = 'short';
     if (side) {
       s.signalDone = true;
-      const height = s.range.hi - s.range.lo;
+      const height = s.range.valid && s.range.hi !== null && s.range.lo !== null
+        ? s.range.hi - s.range.lo
+        : atr * 2;
       const stopDist = Math.min(Math.max(height, st.stopAtrMin * atr), st.stopAtrMax * atr);
+      const rangeHigh = s.range.hi ?? c.high;
+      const rangeLow = s.range.lo ?? c.low;
       const ai = aiActive && opts.aiTrade?.side ? {
         pattern: opts.aiTrade.pattern, reason: opts.aiTrade.reason, confidence: opts.aiTrade.confidence,
       } : undefined;
-      const base = { type: 'signal' as const, ts: c.ts, side, price: c.close, stopDist, targetDist: stopDist * st.rr, ema, atr, rangeHi: s.range.hi, rangeLo: s.range.lo, ...(ai ? { ai } : {}), ...(numeric ? { numeric } : {}) };
+      const base = { type: 'signal' as const, ts: c.ts, side, price: c.close, stopDist, targetDist: stopDist * st.rr, ema, atr, rangeHi: rangeHigh, rangeLo: rangeLow, ...(ai ? { ai } : {}) , ...(numeric ? { numeric } : {}) };
       const f = st.filters ?? {};
       const costOz = cfg.costs.spreadUsd + 2 * cfg.costs.slippageUsd + (2 * cfg.costs.commissionPerLotUsd) / cfg.instrument.contractOz;
       const costR = stopDist > 0 ? costOz / stopDist : Infinity;
@@ -382,10 +388,10 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
         candle: { open: c.open, high: c.high, low: c.low, close: c.close },
         setup: {
           side,
-          rangeHigh: s.range.hi,
-          rangeLow: s.range.lo,
+          rangeHigh,
+          rangeLow,
           breakoutBufferUsd: st.breakoutBufferUsd,
-          breakoutLevel: side === 'long' ? s.range.hi + st.breakoutBufferUsd : s.range.lo - st.breakoutBufferUsd,
+          breakoutLevel: side === 'long' ? rangeHigh + st.breakoutBufferUsd : rangeLow - st.breakoutBufferUsd,
           ema,
           emaConfirmed: side === 'long' ? c.close > ema : c.close < ema,
         },
@@ -424,7 +430,7 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
       } else {
         const reason = aiArmed ? 'numeric_candle_pattern' : side === 'long' ? 'range_break_up' : 'range_break_down';
         events.push({ ...base, evaluation, status: 'acted', reason, costR: r6(costR), ...(shadow ? { shadow } : {}) });
-        s.pending = { kind: 'entry', side, signalTs: c.ts, stopDist, targetDist: stopDist * st.rr, reason, atr, rangeHi: s.range.hi, rangeLo: s.range.lo };
+        s.pending = { kind: 'entry', side, signalTs: c.ts, stopDist, targetDist: stopDist * st.rr, reason, atr, rangeHi: rangeHigh, rangeLo: rangeLow };
         events.push({ type: 'order', ts: c.ts, kind: 'entry', side, status: 'created', reason, signalTs: c.ts });
       }
     }

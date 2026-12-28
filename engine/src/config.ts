@@ -12,7 +12,7 @@ export function defaultConfig(versionId = 1): EngineConfig {
     strategy: {
       rangeStart: '08:00',
       rangeEnd: '09:00',
-      entryEnd: '17:00',
+      entryEnd: '21:30',
       closeAt: '21:30',
       emaPeriod: 50,
       atrPeriod: 14,

@@ -139,7 +139,7 @@ export function AiAdmin({ onMsg }: { onMsg: (m: { kind: 'info' | 'bad'; text: st
           {status.data && <div>
             Modo: <Badge kind={status.data.simulator.aiMode === 'active' ? 'warn' : status.data.simulator.aiMode === 'off' ? 'off' : 'ok'}>{MODE_TXT[status.data.simulator.aiMode] ?? status.data.simulator.aiMode}</Badge>
             {' · '}IA {status.data.simulator.aiArmed ? <b className="text-down">ARMADA</b> : <b>desarmada</b>}
-            {' · '}limite rígido: 0,5% de risco por operação e até 50 entradas/dia
+            {' · '}limite rígido: 0,5% de risco por operação e até 50 entradas/dia; com IA ativa e armada, ordens externas podem ser atendidas fora da faixa matinal
           </div>}
         </Async>
         <div className="flex flex-wrap items-center gap-2">
