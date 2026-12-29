@@ -284,7 +284,10 @@ describe('integração no ciclo', () => {
     expect(r.sigs.some((x) => x.reason === 'numeric_candle_pattern')).toBe(true);
     const orders = r.s.d1.rows<{ side: string; status: string }>(`SELECT side, status FROM virtual_orders WHERE mode='live'`);
     expect(orders.some((x) => x.side === 'long' && x.status === 'filled')).toBe(true);
-    const details = r.s.d1.rows<{ details: string }>(`SELECT details FROM signals WHERE mode='live' AND reason='numeric_candle_pattern'`);
+    const details = r.s.d1.rows<{ details: string }>(`SELECT details FROM signals
+      WHERE mode='live' AND reason='numeric_candle_pattern'
+        AND details LIKE '%"signalSource":"quantitative_m1"%'
+      LIMIT 1`);
     expect(JSON.parse(details[0].details)).toMatchObject({ signalSource: 'quantitative_m1', signalCode: 1, aiPattern: 'engolfo de alta', aiConfidence: 0.8 });
   });
   it('IA off: ignora análises', async () => {

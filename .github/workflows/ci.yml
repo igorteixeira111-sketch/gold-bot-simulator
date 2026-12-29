@@ -10,9 +10,17 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
+      - run: npm ci --prefix ts
+      - run: npm run test:parity --prefix ts
       - run: npm run typecheck
       - run: npm test
       - run: node --test scripts/*.test.mjs
       - run: npm run build
         env:
           VITE_API_URL: https://example.invalid
+      - name: Contrato virtual sem corretora
+        run: |
+          if rg -i 'ordersend|broker|mt5|metatrader|tradeapi' worker/src engine/src web/src; then
+            echo "Operação de corretora proibida encontrada" >&2
+            exit 1
+          fi

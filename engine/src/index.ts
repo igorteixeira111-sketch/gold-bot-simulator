@@ -8,3 +8,7 @@ export * from './engine';
 export * from './metrics';
 export * from './robustness';
 export * from './walkForward';
+export { FeatureEngine, FEATURE_NAMES } from './featureEngine';
+export type { Candle as ReversalCandle } from './featureEngine';
+export * from './lgbm';
+export * from './reversalSignal';

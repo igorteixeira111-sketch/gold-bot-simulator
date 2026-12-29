@@ -9,8 +9,9 @@ const TRADE_PAGE_SIZE = 50;
 export default function Reports() {
   const [period, setPeriod] = useState('daily');
   const [tradeOffset, setTradeOffset] = useState(0);
+  const [strategy, setStrategy] = useState('');
   const st = useApi<J>(`/api/reports?period=${period}`);
-  const tradeRows = useApi<J>(`/api/trades?limit=${TRADE_PAGE_SIZE}&offset=${tradeOffset}`);
+  const tradeRows = useApi<J>(`/api/trades?limit=${TRADE_PAGE_SIZE}&offset=${tradeOffset}${strategy ? `&strategy=${strategy}` : ''}`);
   const tradeCount = tradeRows.data?.trades?.length ?? 0;
   return (
     <div className="space-y-4">
@@ -42,7 +43,14 @@ export default function Reports() {
           )}
         </Async>
       </Card>
-      <Card title="Relatório individual por operação" right={<a href={csvUrl('/api/trades?format=csv&locale=pt-BR')}><Btn>CSV das operações</Btn></a>}>
+      <Card title="Relatório individual por operação" right={<div className="flex gap-2">
+        <select className="rounded-md border border-edge bg-panel px-2 py-1 text-xs" value={strategy} onChange={(e) => { setTradeOffset(0); setStrategy(e.target.value); }}>
+          <option value="">Todas as estratégias</option>
+          <option value="reversal_v1">Reversão v1</option>
+          <option value="reversal_v2">Reversão v2</option>
+        </select>
+        <a href={csvUrl(`/api/trades?format=csv&locale=pt-BR${strategy ? `&strategy=${strategy}` : ''}`)}><Btn>CSV das operações</Btn></a>
+      </div>}>
         <Async state={tradeRows}>
           {tradeRows.data && <Table empty="Nenhuma operação encerrada para detalhar." head={['ID', 'Entrada', 'Saída', 'Direção', 'Resultado líquido', 'R', 'Avaliação']}
             rows={tradeRows.data.trades.map((t: J) => [

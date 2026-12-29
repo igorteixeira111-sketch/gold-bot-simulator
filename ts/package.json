@@ -1,0 +1,13 @@
+{
+ "name": "reversal-method",
+ "private": true,
+ "type": "commonjs",
+ "scripts": {
+  "test:parity": "tsx parity.test.ts .."
+ },
+ "devDependencies": {
+  "tsx": "^4.19.0",
+  "typescript": "^5.6.0",
+  "@types/node": "^22.0.0"
+ }
+}

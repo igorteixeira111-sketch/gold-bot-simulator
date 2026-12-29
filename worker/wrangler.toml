@@ -26,6 +26,10 @@ DAILY_CREDIT_BUDGET = "700"
 MAX_LATENCY_SEC = "240"
 MAX_CANDLES_PER_CYCLE = "120"
 BACKTEST_CHUNK = "500"
+REVERSAL_ENABLED = "true"
+REVERSAL_MODE = "active"
+REVERSAL_PRESET = "reversal_v2"
+REVERSAL_MODEL_VERSION = "v2-2026-11"
 
 # Secrets (NUNCA no repositório): defina com `wrangler secret put <NOME>` ou no painel da Cloudflare.
 #   TWELVE_DATA_API_KEY  chave da fonte de dados
