@@ -28,5 +28,6 @@ Dados até dezembro/2026 já foram vistos para escolher parâmetros: servem para
 | 7 | dez/2026 | Versão 2: filtro de custo H4 | sem teste independente |
 | 8 | dez/2026 | Bloqueio de notícias (15 min antes a 30 depois) | estudo de eventos com 1 evento |
 | 9 | dez/2026 | Rearme após operação (`strategy.rearm`), mais de um sinal por dia | só em diagnóstico offline; não ativado ao vivo |
+| 10–73 | 2012–2026 | Busca fechada das 64 configurações de reversão (reversal_v1 e reversal_v2) | parâmetros fixados nos quantis de treino; as variantes integram a contagem do `--trials` |
 
-Use pelo menos 9 como `--trials` até haver contagem melhor.
+Use pelo menos 73 como `--trials` até haver contagem melhor. Os critérios pré-registrados de rejeição do método de reversão são: taxa bruta acima de 1% das velas/dia ou 40 sinais/24 h, profit factor líquido < 1 após 200 trades fechados, drawdown acumulado > 10% do capital virtual e saúde da fonte falsa por 3 ciclos. Qualquer gatilho coloca o método em `off`; reativação exige ação humana e saúde verde.

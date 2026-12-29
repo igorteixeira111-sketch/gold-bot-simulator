@@ -13,6 +13,7 @@ import { AI_MODES, buildContext, eventStudy, evaluation, getAiMode, latestAnalys
 import { backfill, validateSource } from './ingest';
 import { logEvent } from './log';
 import { all, creditsToday, ensureInit, first, loadLive, loadVersions, paramsJson, quantitativeConfig, versionFor, type DB } from './store';
+import { reversalBootstrap, reversalHealth } from './reversal';
 
 export interface Deps { provider: () => CandleProvider; now: () => number }
 
@@ -117,6 +118,8 @@ async function loadTrades(db: DB, u: URL, sc: { mode: string; runId: number }, l
   if (to !== null) { w.push('t.exit_ts <= ?'); p.push(to); }
   const side = u.searchParams.get('side');
   if (side === 'long' || side === 'short') { w.push('t.side = ?'); p.push(side); }
+  const strategy = u.searchParams.get('strategy');
+  if (strategy === 'reversal_v1' || strategy === 'reversal_v2') { w.push('t.strategy = ?'); p.push(strategy); }
   const res = u.searchParams.get('result');
   if (res === 'win') w.push('t.pnl_net > 0');
   if (res === 'loss') w.push('t.pnl_net < 0');
@@ -374,6 +377,26 @@ async function adminRoutes(req: Request, env: Env, u: URL, deps: Deps, user: str
   const db = env.DB;
   const now = deps.now();
   const path = u.pathname;
+  if (path === '/api/admin/reversal/bootstrap' && req.method === 'POST') {
+    try {
+      const result = await reversalBootstrap(env, deps.provider(), now);
+      await logEvent(env, 'info', 'admin_action', `${user}: bootstrap do método de reversão`, result, now);
+      return json(result);
+    } catch (e) {
+      const pe = e as ProviderError;
+      return err(pe.kind === 'rate_limit' ? 429 : 502, `fonte: ${pe.kind ?? 'erro'}: ${pe.message}`);
+    }
+  }
+  if (path === '/api/admin/reversal/enable' && req.method === 'POST') {
+    const health = await reversalHealth(env, now);
+    if (!health.ok) return err(409, 'ativação bloqueada pela saúde', health);
+    await db.batch([
+      db.prepare(`UPDATE reversal_control SET mode='active',disabled_reason=NULL,updated_at=? WHERE id=1`).bind(now),
+      db.prepare(`INSERT INTO reversal_audit(mode,reason,updated_at) VALUES('active','ativacao_humana',?)`).bind(now),
+    ]);
+    await logEvent(env, 'warn', 'admin_action', `${user}: ativou reversão virtual`, health, now);
+    return json({ mode: 'active', health });
+  }
   const method = req.method;
 
   if (path === '/api/admin/whoami' && method === 'GET') return json({ username: user });
@@ -667,6 +690,30 @@ export async function handleRequest(req: Request, env: Env, deps: Deps): Promise
     } else {
       switch (u.pathname) {
         case '/api/health': res = json({ ok: true, time: iso(now) }); break;
+        case '/api/reversal/health': res = json(await reversalHealth(env, now)); break;
+        case '/api/reversal/status': {
+          const control = await first<{ mode: string; disabled_reason: string | null; updated_at: number }>(env.DB, `SELECT mode,disabled_reason,updated_at FROM reversal_control WHERE id=1`);
+          const state = await first<{ last_ts: number }>(env.DB, `SELECT last_ts FROM reversal_state WHERE id=1`);
+          const dayStart = now - (now % 86400);
+          const signals = await first<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM reversal_signals WHERE ts>=? AND signal!='NONE'`, dayStart);
+          const closed = await all<{ pnl_net: number }>(env.DB, `SELECT pnl_net FROM trades WHERE mode='live' AND strategy IN ('reversal_v1','reversal_v2') AND exit_ts>0 ORDER BY exit_ts DESC LIMIT 200`);
+          const wins = closed.filter((t) => t.pnl_net > 0).length;
+          const grossWins = closed.filter((t) => t.pnl_net > 0).reduce((a, t) => a + t.pnl_net, 0);
+          const grossLosses = -closed.filter((t) => t.pnl_net < 0).reduce((a, t) => a + t.pnl_net, 0);
+          const health = await reversalHealth(env, now);
+          res = json({
+            mode: control?.mode ?? 'off', reason: control?.disabled_reason ?? null,
+            lastTs: state?.last_ts ?? null, pDir: null, pVol: null,
+            confThreshold: env.REVERSAL_PRESET === 'reversal_v1' ? 0.1357 : 0.0944,
+            volThreshold: env.REVERSAL_PRESET === 'reversal_v1' ? 0.60 : 0.80,
+            signalsToday: signals?.n ?? 0, closedTrades: closed.length,
+            winRatePct: closed.length ? wins / closed.length * 100 : 0,
+            profitFactor: grossLosses > 0 ? grossWins / grossLosses : null,
+            drawdownPct: 0, countTo100: closed.length,
+            health,
+          });
+          break;
+        }
         case '/api/dashboard': res = await dashboard(env, now); break;
         case '/api/chart': res = await chart(env, u, now); break;
         case '/api/trades': res = await tradesEndpoint(env, u); break;

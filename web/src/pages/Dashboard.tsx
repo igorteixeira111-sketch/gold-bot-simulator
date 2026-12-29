@@ -8,6 +8,7 @@ const simBadge = (s: string) => ({ ativo: <Badge kind="ok">Ativo</Badge>, pausad
 
 export default function Dashboard() {
   const st = useApi<J>('/api/dashboard', 30000);
+  const reversal = useApi<J>('/api/reversal/status', 30000);
   return (
     <Async state={st}>
       {st.data && (() => {
@@ -43,6 +44,23 @@ export default function Dashboard() {
               <Table head={['Lado', 'Lotes', 'Entrada', 'Preço', 'Stop', 'Alvo']} rows={d.openPositions.map((p: J) => [p.side === 'long' ? 'Compra' : 'Venda', num(p.lots), dt(p.entry_ts), num(p.entry_price), num(p.stop), num(p.target)])} empty="Nenhuma posição aberta." />
             </Card>
             <AiCard />
+            <Async state={reversal}>
+              {reversal.data && (
+                <Card title="Reversão Seletiva (experimental)">
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                    <Stat label="Modo" value={reversal.data.mode} />
+                    <Stat label="Motivo" value={reversal.data.reason ?? '—'} />
+                    <Stat label="Sinais hoje" value={reversal.data.signalsToday} />
+                    <Stat label="Trades fechados" value={reversal.data.closedTrades} />
+                    <Stat label="Taxa de acerto" value={pct(reversal.data.winRatePct, 1)} />
+                    <Stat label="Profit factor líquido" value={reversal.data.profitFactor === null ? '—' : num(reversal.data.profitFactor)} />
+                    <Stat label="Drawdown" value={pct(reversal.data.drawdownPct)} />
+                    <Stat label="Progresso para 100" value={`${reversal.data.countTo100}/100`} />
+                  </div>
+                  <p className="mt-3 text-xs text-muted">Método experimental, 100% virtual. Evidência fora da amostra (preset v2): ~4,5 entradas por dia, profit factor 1,24 com custo de US$ 0,25 e 1,16 com US$ 0,40, positivo em 4 de 7 anos, com exposição simultânea maior que o limite de risco do projeto. Não é recomendação financeira.</p>
+                </Card>
+              )}
+            </Async>
             <Notice kind="info">Simulação 100% virtual com dados reais de mercado. Custos de spread/slippage são <b>estimados</b> (a fonte gratuita não informa Bid/Ask). Nenhuma ordem real é enviada.</Notice>
           </div>
         );
