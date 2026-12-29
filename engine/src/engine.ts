@@ -320,7 +320,8 @@ export function step(cfg: EngineConfig, prev: SimState, c: Candle, opts: StepOpt
   let quantSide: Side | null = null;
   let quantDecision: ReturnType<typeof numericCandleScore> | null = null;
   if (quantEligible) {
-    if (st.allowLong && c.close > s.range.hi! + st.breakoutBufferUsd && c.close > s.ind.ema!) quantSide = 'long';
+    if (aiDirectSide) quantSide = aiDirectSide;
+    else if (st.allowLong && c.close > s.range.hi! + st.breakoutBufferUsd && c.close > s.ind.ema!) quantSide = 'long';
     else if (st.allowShort && c.close < s.range.lo! - st.breakoutBufferUsd && c.close < s.ind.ema!) quantSide = 'short';
     const boundary = quantSide === 'long' ? s.range.hi! : quantSide === 'short' ? s.range.lo! : 0;
     quantDecision = numericCandleScore(c, quantSide, boundary, s.ind.atr!);
